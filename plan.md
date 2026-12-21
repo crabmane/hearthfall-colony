@@ -15,7 +15,7 @@ Approved production choices: Standard effort, original AI-generated 2D pixel art
 ## Simulation ownership
 - `scripts/game/colony_sim.gd` owns time, map generation, pathfinding, resources, construction, jobs, needs, moods, relationships, health, environment, weather, seasons, fire, wildlife, events, and save snapshots.
 - `scripts/game/defs.gd` owns all authored resource, building, trait, crop, weather, and job definitions.
-- `scripts/game/world_renderer.gd` owns the world canvas: terrain, depth-sorted sprites, selection, build ghosts, colonists, animals, piles, fire, night lighting, and weather particles.
+- `scripts/world/world_3d.gd` owns the 3D world: terrain, models, selection, build ghosts, colonists, animals, piles, fire, sun and night lighting, the orbit camera, and picking. `scripts/world/world_models.gd` holds the low-poly models, and `scripts/world/world_overlay.gd` draws the flat labels over them.
 - `scripts/ui/colony_hud.gd` owns resource HUD, clock, build drawer, order tools, colonist inspector, work priority matrix, alerts, log, objectives, toasts, and pause/help screens.
 - `scripts/main.gd` owns screen flow, camera input, world interaction, save/load entry points, and wiring between simulation and UI.
 - `autoload/hf_assets.gd` loads the sliced pixel-art library with nearest filtering.
@@ -26,7 +26,7 @@ A grounded frontier-pixel palette: spruce shadow, timber, parchment, moss, amber
 
 ## Persistence and controls
 - Local save in `user://hearthfall_colony.json`; manual save/load plus dawn autosave.
-- WASD/arrows pan, mouse wheel zooms, left click interacts, right click cancels, Esc pauses.
+- WASD/arrows pan, mouse wheel zooms, Q/E or right-drag rotates, R/F tilts, left click interacts, right click cancels, Esc pauses.
 - Speed controls: pause, 1x, 2x, 4x.
 - Start screen, how-to-play, pause, save/load, and colony-fallen screens.
 

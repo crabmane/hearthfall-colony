@@ -1,23 +1,26 @@
 extends Control
 
-const TILE := 32.0
-const CAMERA_MIN_ZOOM := 0.72
-const CAMERA_MAX_ZOOM := 1.75
-const CAMERA_START_ZOOM := 1.12
+const ORBIT_DRAG_THRESHOLD := 6.0
 
 var sim: ColonySim
-var renderer: HearthfallRenderer
-var camera: Camera2D
+var world: HearthfallWorld3D
+var overlay: HFWorldOverlay
+var world_viewport: SubViewport
+var world_view: TextureRect
+## How many rows of chunky pixels the 3D picture is drawn with, to sit beside
+## the pixel-art interface. 0 draws it smooth, at the window's full sharpness.
+var world_pixel_rows: int = 360
 var weather: WeatherOverlay
 var hud: ColonyHUD
 var world_layer: CanvasLayer
 var hud_layer: CanvasLayer
-var background: ColorRect
 var tool_mode: String = ""
 var build_key: String = ""
 var game_active: bool = false
 var hover_tile := Vector2i(-1, -1)
 var middle_dragging: bool = false
+var right_dragging: bool = false
+var right_drag_travel: float = 0.0
 var previous_speed: int = 1
 
 func _ready() -> void:
@@ -27,42 +30,37 @@ func _ready() -> void:
 	_build_layers()
 	_connect_hud()
 	hud.show_title(FileAccess.file_exists(ColonySim.SAVE_PATH))
-	camera.position = renderer.world_to_iso(Vector2(HFDefs.MAP_W, HFDefs.MAP_H) * 0.5)
-	_clamp_camera()
 	set_process(true)
 
 func _build_layers() -> void:
-	var bg_layer := CanvasLayer.new()
-	bg_layer.layer = -10
-	add_child(bg_layer)
-	background = ColorRect.new()
-	HFUI.full_rect(background)
-	background.color = Color("#142219")
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bg_layer.add_child(background)
+	# The world is 3D and lives in its own viewport, shown as a picture
+	# underneath the flat weather and HUD layers.
+	world_viewport = SubViewport.new()
+	world_viewport.name = "WorldViewport"
+	world_viewport.own_world_3d = true
+	world_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	world_viewport.gui_disable_input = true
+	world_viewport.size = Vector2i(1280, 720)
+	add_child(world_viewport)
+	world = HearthfallWorld3D.new()
+	world.name = "World"
+	world_viewport.add_child(world)
 	world_layer = CanvasLayer.new()
 	world_layer.layer = 0
 	add_child(world_layer)
-	var world_root := Node2D.new()
-	world_root.name = "World"
-	world_layer.add_child(world_root)
-	renderer = HearthfallRenderer.new()
-	renderer.name = "WorldRenderer"
-	world_root.add_child(renderer)
-	camera = Camera2D.new()
-	camera.name = "WorldCamera"
-	camera.enabled = true
-	camera.zoom = Vector2(CAMERA_START_ZOOM, CAMERA_START_ZOOM)
-	camera.position = renderer.world_to_iso(Vector2(HFDefs.MAP_W, HFDefs.MAP_H) * 0.5)
-	# The renderer owns projected map bounds; use manual clamping below.
-	camera.limit_left = -100000
-	camera.limit_top = -100000
-	camera.limit_right = 100000
-	camera.limit_bottom = 100000
-	camera.limit_smoothed = false
-	world_root.add_child(camera)
-	camera.make_current()
-	renderer.setup(null, camera)
+	world_view = TextureRect.new()
+	world_view.name = "WorldView"
+	world_view.texture = world_viewport.get_texture()
+	world_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	world_view.stretch_mode = TextureRect.STRETCH_SCALE
+	world_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	HFUI.full_rect(world_view)
+	world_layer.add_child(world_view)
+	overlay = HFWorldOverlay.new()
+	overlay.name = "WorldLabels"
+	HFUI.full_rect(overlay)
+	world_layer.add_child(overlay)
+	_fit_world_view()
 	var weather_layer := CanvasLayer.new()
 	weather_layer.layer = 5
 	add_child(weather_layer)
@@ -75,6 +73,19 @@ func _build_layers() -> void:
 	hud = ColonyHUD.new()
 	hud.name = "ColonyHUD"
 	hud_layer.add_child(hud)
+
+## Keeps the 3D picture as sharp as the window it is shown in.
+func _fit_world_view() -> void:
+	var window := Vector2i(get_window().size)
+	var block := maxi(1, roundi(float(window.y) / float(world_pixel_rows))) if world_pixel_rows > 0 else 1
+	var chunky := block > 1
+	var pixels := window / block
+	pixels = Vector2i(maxi(pixels.x, 64), maxi(pixels.y, 64))
+	if world_viewport.size != pixels:
+		world_viewport.size = pixels
+	world_viewport.msaa_3d = Viewport.MSAA_DISABLED if chunky else Viewport.MSAA_4X
+	world_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if chunky else CanvasItem.TEXTURE_FILTER_LINEAR
+	world.canvas_size = get_viewport_rect().size
 
 func _connect_hud() -> void:
 	hud.build_requested.connect(_on_build_requested)
@@ -126,17 +137,15 @@ func _activate_sim(new_sim: ColonySim) -> void:
 		sim.alert_raised.connect(_on_sim_alert)
 	if not sim.autosaved.is_connected(_on_cloud_autosave):
 		sim.autosaved.connect(_on_cloud_autosave)
-	renderer.setup(sim, camera)
+	world.setup(sim)
+	overlay.setup(world, sim)
 	weather.setup(sim)
-	camera.limit_right = 100000
-	camera.limit_bottom = 100000
 	game_active = not sim.game_over
 	hud.show_game(sim)
 	if sim.game_over:
 		game_active = false
 		hud.show_game_over(sim.game_summary())
 	_cancel_tool()
-	_clamp_camera()
 
 func _return_to_title() -> void:
 	if sim != null:
@@ -144,7 +153,7 @@ func _return_to_title() -> void:
 		sim.active = false
 	game_active = false
 	_cancel_tool()
-	renderer.clear_selection()
+	world.clear_selection()
 	hud.show_title(sim != null and sim.save_exists())
 
 func _load_colony() -> void:
@@ -155,11 +164,9 @@ func _load_colony() -> void:
 		return
 	_cancel_tool()
 	if sim.load_game(ColonySim.AUTOSAVE_PATH):
-		renderer.setup(sim, camera)
+		world.setup(sim)
+		overlay.setup(world, sim)
 		weather.setup(sim)
-		camera.limit_right = 100000
-		camera.limit_bottom = 100000
-		renderer.clear_selection()
 		hud.after_load()
 		game_active = not sim.game_over
 		if sim.game_over:
@@ -225,10 +232,10 @@ func _on_cloud_load_ready(data: String) -> void:
 		hud.toast("That cloud save could not be restored.", true)
 
 func _on_inspector_closed() -> void:
-	renderer.clear_selection()
+	world.clear_selection()
 
 func _on_colonist_selected(id: int) -> void:
-	renderer.select_colonist(id)
+	world.select_colonist(id)
 
 func _center_on_building(building_id: int) -> void:
 	if sim == null:
@@ -236,15 +243,14 @@ func _center_on_building(building_id: int) -> void:
 	var building := sim.get_building(building_id)
 	if building.is_empty():
 		return
-	camera.position = renderer.world_to_iso(sim.building_center(building))
-	_clamp_camera()
-	renderer.select_building(building_id)
+	world.focus_on(sim.building_center(building))
+	world.select_building(building_id)
 
 func _center_camera() -> void:
 	if sim == null:
 		return
-	camera.position = renderer.world_to_iso(Vector2(sim.map_w, sim.map_h) * 0.5)
-	_clamp_camera()
+	world.reset_view()
+	world.focus_on(Vector2(sim.map_w, sim.map_h) * 0.5, true)
 
 # -----------------------------------------------------------------------------
 # Input and tools
@@ -253,14 +259,14 @@ func _center_camera() -> void:
 func _on_build_requested(key: String) -> void:
 	build_key = key
 	tool_mode = "build:" + key
-	renderer.set_tool(tool_mode, key)
+	world.set_tool(tool_mode, key)
 	hud.set_tool_state(tool_mode, key)
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
 
 func _on_order_requested(tool: String) -> void:
 	tool_mode = tool
 	build_key = ""
-	renderer.set_tool(tool, "")
+	world.set_tool(tool, "")
 	hud.set_tool_state(tool, "")
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
 
@@ -274,7 +280,7 @@ func _on_herb_order_requested() -> void:
 func _cancel_tool() -> void:
 	tool_mode = ""
 	build_key = ""
-	renderer.set_tool("", "")
+	world.set_tool("", "")
 	if hud != null:
 		hud.set_tool_state("", "")
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
@@ -292,28 +298,47 @@ func _unhandled_input(event: InputEvent) -> void:
 			middle_dragging = mouse_event.pressed
 			return
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_zoom_camera(1.1, mouse_event.position)
+			world.zoom_at(1.1, mouse_event.position)
 			return
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom_camera(1.0 / 1.1, mouse_event.position)
+			world.zoom_at(1.0 / 1.1, mouse_event.position)
 			return
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT:
-			_handle_world_click(_screen_to_tile(mouse_event.position))
+			_handle_world_click(world.pick(mouse_event.position, tool_mode))
 			return
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_RIGHT:
-			if not tool_mode.is_empty():
-				_cancel_tool()
-			else:
-				renderer.clear_selection()
-				if hud.inspector_panel.visible:
-					hud.close_inspector()
+			# Dragging turns the camera; a plain click cancels, on release.
+			right_dragging = true
+			right_drag_travel = 0.0
 			return
+
 func _input(event: InputEvent) -> void:
-	if middle_dragging and event is InputEventMouseMotion:
-		camera.position -= (event as InputEventMouseMotion).relative / camera.zoom
-		_clamp_camera()
-	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_MIDDLE and not (event as InputEventMouseButton).pressed:
+	if event is InputEventMouseMotion:
+		var motion := event as InputEventMouseMotion
+		if middle_dragging:
+			world.drag_pan(motion.position - motion.relative, motion.position)
+		if right_dragging:
+			right_drag_travel += motion.relative.length()
+			if right_drag_travel > ORBIT_DRAG_THRESHOLD:
+				world.orbit(motion.relative)
+		return
+	if not event is InputEventMouseButton or (event as InputEventMouseButton).pressed:
+		return
+	var button := (event as InputEventMouseButton).button_index
+	if button == MOUSE_BUTTON_MIDDLE:
 		middle_dragging = false
+	elif button == MOUSE_BUTTON_RIGHT and right_dragging:
+		right_dragging = false
+		if right_drag_travel <= ORBIT_DRAG_THRESHOLD:
+			_cancel_or_deselect()
+
+func _cancel_or_deselect() -> void:
+	if not tool_mode.is_empty():
+		_cancel_tool()
+		return
+	world.clear_selection()
+	if hud.inspector_panel.visible:
+		hud.close_inspector()
 
 func _handle_key(event: InputEventKey) -> void:
 	if not game_active:
@@ -350,27 +375,34 @@ func _handle_key(event: InputEventKey) -> void:
 				sim.set_speed(0)
 		KEY_Q:
 			if not _modal_open():
-				renderer.rotate_view(-PI * 0.5)
+				world.rotate_view(-PI * 0.25)
 		KEY_E:
 			if not _modal_open():
-				renderer.rotate_view(PI * 0.5)
+				world.rotate_view(PI * 0.25)
 		KEY_R:
 			if not _modal_open():
-				renderer.adjust_tilt(0.035)
+				world.adjust_tilt(0.1)
 		KEY_F:
 			if not _modal_open():
-				renderer.adjust_tilt(-0.035)
+				world.adjust_tilt(-0.1)
 		KEY_0:
 			if not _modal_open():
-				renderer.reset_view()
+				world.reset_view()
 
 func _modal_open() -> bool:
 	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible
 
-func _handle_world_click(tile: Vector2i) -> void:
-	if not game_active or sim == null or not _tile_in_bounds(tile):
+## Acts on what the cursor pointed at; `hit` comes from the world's pick().
+func _handle_world_click(hit: Dictionary) -> void:
+	if not game_active or sim == null:
 		return
+	var tile: Vector2i = hit.get("tile", Vector2i(-1, -1))
+	var colonist_id := int(hit.get("colonist_id", -1))
+	var animal_id := int(hit.get("animal_id", -1))
+	var building_id := int(hit.get("building_id", -1))
 	if tool_mode.begins_with("build:"):
+		if not _tile_in_bounds(tile):
+			return
 		var key := build_key
 		var size := HFDefs.building_size(key)
 		var origin := tile - Vector2i((size.x - 1) / 2, (size.y - 1) / 2)
@@ -382,6 +414,8 @@ func _handle_world_click(tile: Vector2i) -> void:
 			hud.toast(error, true)
 		return
 	if tool_mode == "gather":
+		if not _tile_in_bounds(tile):
+			return
 		var message := sim.mark_gather(tile)
 		if message.begins_with("Marked") or message.begins_with("Gathering"):
 			hud.toast(message)
@@ -389,23 +423,21 @@ func _handle_world_click(tile: Vector2i) -> void:
 			hud.toast(message, true)
 		return
 	if tool_mode == "hunt":
-		var animal := sim.animal_at_tile(tile)
-		if animal.is_empty():
+		if animal_id == -1:
 			hud.toast("No animal there.", true)
 		else:
-			hud.toast(sim.mark_hunt(int(animal["id"])))
+			hud.toast(sim.mark_hunt(animal_id))
 		return
 	if tool_mode == "demolish":
-		var building := sim.building_at(tile)
+		var building := sim.get_building(building_id) if building_id != -1 else {}
 		if building.is_empty():
 			hud.toast("No building there.", true)
 			return
 		var def: Dictionary = HFDefs.BUILDINGS.get(str(building["key"]), {})
-		var building_id := int(building["id"])
 		hud.confirm_action("Dismantle the %s? Some materials will be recovered, but crops and stored work will be lost." % str(def.get("name", "structure")), func():
 			var error := sim.demolish_building(building_id)
 			if error.is_empty():
-				renderer.clear_selection()
+				world.clear_selection()
 				if hud.inspector_panel.visible:
 					hud.close_inspector()
 				hud.toast("%s dismantled." % str(def.get("name", "Structure")))
@@ -414,32 +446,17 @@ func _handle_world_click(tile: Vector2i) -> void:
 		)
 		return
 	# No active order: inspect a colonist, then a building, then the ground.
-	var colonist := sim.colonist_at_tile(tile)
-	if not colonist.is_empty():
-		renderer.select_colonist(int(colonist["id"]))
-		hud.show_colonist(int(colonist["id"]))
+	if colonist_id != -1:
+		world.select_colonist(colonist_id)
+		hud.show_colonist(colonist_id)
 		return
-	var structure := sim.building_at(tile)
-	if not structure.is_empty():
-		renderer.select_building(int(structure["id"]))
-		hud.show_building(int(structure["id"]))
+	if building_id != -1:
+		world.select_building(building_id)
+		hud.show_building(building_id)
 		return
-	renderer.clear_selection()
+	world.clear_selection()
 	if hud.inspector_panel.visible:
 		hud.close_inspector()
-
-func _mouse_tile() -> Vector2i:
-	if camera == null:
-		return Vector2i(-1, -1)
-	return _screen_to_tile(get_viewport().get_mouse_position())
-
-func _screen_to_tile(screen_position: Vector2) -> Vector2i:
-	if camera == null:
-		return Vector2i(-1, -1)
-	var viewport_size := get_viewport_rect().size
-	var projected_pos := camera.position + (screen_position - viewport_size * 0.5) / camera.zoom
-	var logical_pos := renderer.iso_to_world(projected_pos)
-	return Vector2i(floori(logical_pos.x), floori(logical_pos.y))
 
 func _tile_in_bounds(tile: Vector2i) -> bool:
 	return sim != null and tile.x >= 0 and tile.y >= 0 and tile.x < sim.map_w and tile.y < sim.map_h
@@ -458,61 +475,24 @@ func _mouse_over_ui() -> bool:
 # -----------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
-	if camera == null:
+	if world == null:
 		return
-	if game_active:
-		var pan := Vector2.ZERO
-		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-			pan.x -= 1.0
-		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-			pan.x += 1.0
-		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-			pan.y -= 1.0
-		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-			pan.y += 1.0
-		if pan != Vector2.ZERO and not _modal_open():
-			camera.position += pan.normalized() * 580.0 * delta / camera.zoom.x
-			_clamp_camera()
-		var over_ui := _mouse_over_ui()
-		if over_ui:
-			hover_tile = Vector2i(-1, -1)
-			renderer.set_hover(hover_tile)
-			hud.set_hover_info("")
-		else:
-			hover_tile = _mouse_tile()
-			renderer.set_hover(hover_tile)
-			if _tile_in_bounds(hover_tile):
-				hud.set_hover_info(sim.tile_hover_text(hover_tile))
-			else:
-				hud.set_hover_info("")
-	_clamp_camera()
-
-func _zoom_camera(factor: float, screen_position: Vector2) -> void:
-	if camera == null:
+	_fit_world_view()
+	if not game_active:
 		return
-	var old_zoom := camera.zoom.x
-	var new_zoom := clampf(old_zoom * factor, CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM)
-	if is_equal_approx(old_zoom, new_zoom):
-		return
-	var viewport_size := get_viewport_rect().size
-	var mouse_offset := screen_position - viewport_size * 0.5
-	var before := camera.position + mouse_offset / old_zoom
-	camera.zoom = Vector2(new_zoom, new_zoom)
-	var after := camera.position + mouse_offset / new_zoom
-	camera.position += before - after
-	_clamp_camera()
-
-func _clamp_camera() -> void:
-	if camera == null:
-		return
-	var viewport_size := get_viewport_rect().size
-	var half := viewport_size * 0.5 / camera.zoom
-	var bounds := renderer.projected_bounds()
-	if half.x * 2.0 >= bounds.size.x:
-		camera.position.x = bounds.position.x + bounds.size.x * 0.5
-	else:
-		camera.position.x = clampf(camera.position.x, bounds.position.x + half.x, bounds.end.x - half.x)
-	if half.y * 2.0 >= bounds.size.y:
-		camera.position.y = bounds.position.y + bounds.size.y * 0.5
-	else:
-		camera.position.y = clampf(camera.position.y, bounds.position.y + half.y, bounds.end.y - half.y)
+	var pan := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		pan.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		pan.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		pan.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		pan.y += 1.0
+	if pan != Vector2.ZERO and not _modal_open():
+		world.pan(pan.normalized(), delta)
+	hover_tile = Vector2i(-1, -1)
+	if not _mouse_over_ui():
+		hover_tile = world.pick(get_viewport().get_mouse_position(), tool_mode)["tile"]
+	world.set_hover(hover_tile)
+	hud.set_hover_info(sim.tile_hover_text(hover_tile) if _tile_in_bounds(hover_tile) else "")
