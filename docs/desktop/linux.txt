@@ -1,0 +1,15 @@
+HEARTHFALL COLONY FOR LINUX
+
+1. Unpack the archive.
+2. Open the program in the new folder: HearthfallColony.x86_64 on a PC,
+   HearthfallColony.arm64 on an ARM machine such as a Raspberry Pi 5.
+
+If your file manager will not start it, open a terminal in the folder and type
+./HearthfallColony.x86_64 or ./HearthfallColony.arm64
+
+F11 or Alt+Enter switches full screen on and off.
+The colony is saved at dawn and when you close the game, in
+~/.local/share/godot/app_userdata/Hearthfall Colony
+
+The game needs a 64-bit system and a graphics driver with OpenGL 3.3 or
+OpenGL ES 3.0.

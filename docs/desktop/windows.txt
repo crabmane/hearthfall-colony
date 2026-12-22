@@ -1,0 +1,19 @@
+HEARTHFALL COLONY FOR WINDOWS
+
+1. Right-click the zip file and choose Extract All.
+2. Open HearthfallColony.exe in the new folder.
+
+Windows may say "Windows protected your PC", because the game is not signed.
+Choose More info, then Run anyway.
+
+If Smart App Control blocks the game instead, Windows 11 has no way to allow
+one app. The game only opens with Smart App Control turned off, in Windows
+Security under App & browser control. That lowers the protection of the whole
+computer, so it is your choice.
+
+F11 or Alt+Enter switches full screen on and off.
+The colony is saved at dawn and when you close the game, in
+%APPDATA%\Godot\app_userdata\Hearthfall Colony
+
+The game needs 64-bit Windows 10 or later and a graphics driver with
+OpenGL 3.3 or Direct3D 11.
