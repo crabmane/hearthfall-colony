@@ -98,6 +98,8 @@ var pending_crop_check: float = 0.0
 var pending_spoil_check: float = 0.0
 var pending_regrow_check: float = 0.0
 var game_elapsed_seconds: float = 0.0
+# The world beyond this map: its factions, traders, raiders and the colony's boats.
+var realm := HFRealm.new(self)
 
 # -----------------------------------------------------------------------------
 # Lifecycle
@@ -151,6 +153,7 @@ func new_colony(seed_value: int = 0) -> void:
 	}
 	_sync_calendar()
 	_generate_world()
+	HFRealmShore.open_river(self)
 	_setup_starting_colony()
 	_setup_relationships()
 	_spawn_initial_wildlife()
@@ -162,6 +165,7 @@ func new_colony(seed_value: int = 0) -> void:
 		_sync_calendar()
 	_log("The first hearth is lit at the edge of the pines.", "story")
 	_alert("The colony is founded", "Six survivors have claimed this clearing. Keep them fed, warm, and hopeful.", "info", 360.0)
+	realm.generate(world_seed)
 	_scan_jobs()
 	changed.emit()
 	objectives_changed.emit(objectives.duplicate(true))
@@ -182,6 +186,7 @@ func _process(delta: float) -> void:
 	_update_environment(game_minutes)
 	_update_colonists(scaled_delta, game_minutes)
 	_update_animals(scaled_delta, game_minutes)
+	realm.tick(scaled_delta, game_minutes)
 	job_scan_timer -= scaled_delta
 	if job_scan_timer <= 0.0:
 		job_scan_timer = 1.0
@@ -718,6 +723,8 @@ func can_place_building(key: String, origin: Vector2i) -> String:
 				return "Something is already built here."
 			if not str(t.get("object", "")).is_empty():
 				return "Clear the trees and stone first."
+	if bool(def.get("shore", false)) and not HFRealmShore.touches_water(self, Rect2i(origin, size)):
+		return "This must stand at the water's edge."
 	if not has_resources(def.get("cost", {})):
 		return "Not enough materials."
 	return ""
@@ -2431,18 +2438,21 @@ func _attack_animal(c: Dictionary, job: Dictionary, animal: Dictionary) -> void:
 		var retaliation := float(animal.get("damage", 3.0)) * rng.randf_range(0.55, 1.0)
 		c["health"] = maxf(1.0, float(c["health"]) - retaliation)
 		c["injury"] = clampf(float(c["injury"]) + retaliation * 0.65, 0.0, 100.0)
-		_add_mood(c, "Hurt while hunting", -7.0, 6.0)
+		_add_mood(c, "Hurt in the raid" if bool(animal.get("raider", false)) else "Hurt while hunting", -7.0, 6.0)
 		_log("%s is wounded fighting %s." % [str(c["first_name"]), str(animal.get("name", "an animal"))], "danger")
 
 func _complete_hunt(c: Dictionary, job: Dictionary, animal_override: Dictionary = {}) -> void:
 	var animal := animal_override if not animal_override.is_empty() else _get_animal(int(job.get("animal_id", -1)))
 	if animal.is_empty():
 		return
-	var meat_range: Array = animal.get("meat", [4, 8])
-	var amount := rng.randi_range(int(meat_range[0]), int(meat_range[1]))
-	_spawn_pile("meat", amount, tile_of(Vector2(animal["pos"])))
-	stats["hunts"] = int(stats.get("hunts", 0)) + 1
-	_log("%s brings down %s. The colony will eat well." % [str(c["first_name"]), str(animal.get("name", "game"))], "story")
+	if bool(animal.get("raider", false)):
+		realm.raider_downed(c, animal)
+	else:
+		var meat_range: Array = animal.get("meat", [4, 8])
+		var amount := rng.randi_range(int(meat_range[0]), int(meat_range[1]))
+		_spawn_pile("meat", amount, tile_of(Vector2(animal["pos"])))
+		stats["hunts"] = int(stats.get("hunts", 0)) + 1
+		_log("%s brings down %s. The colony will eat well." % [str(c["first_name"]), str(animal.get("name", "game"))], "story")
 	_gain_skill(c, "combat", 1.4)
 	_apply_work_hazard(c, "hunt")
 	animals.erase(animal)
@@ -3236,6 +3246,9 @@ func _update_animals(sim_dt: float, game_minutes: float) -> void:
 		animal["attack_cooldown"] = maxf(0.0, float(animal["attack_cooldown"]) - sim_dt)
 		animal["wander_timer"] = float(animal["wander_timer"]) - sim_dt
 		animal["path_timer"] = float(animal["path_timer"]) - sim_dt
+		if bool(animal.get("raider", false)):
+			realm.drive_raider(animal, sim_dt)
+			continue
 		var target := _nearest_colonist_to(Vector2(animal["pos"]), 13.0)
 		var is_predator := bool(animal.get("hostile", false)) or bool(animal.get("defensive", false))
 		if is_predator and not target.is_empty():
@@ -3308,13 +3321,14 @@ func _animal_attack(animal: Dictionary, c: Dictionary) -> void:
 	damage *= 1.0 - clampf(colony_defense() * 0.014, 0.0, 0.45)
 	c["health"] = maxf(0.0, float(c["health"]) - damage)
 	c["injury"] = clampf(float(c["injury"]) + damage * 0.7, 0.0, 100.0)
-	_add_mood(c, "Attacked by an animal", -15.0, 12.0)
+	var raider := bool(animal.get("raider", false))
+	_add_mood(c, "Attacked by raiders" if raider else "Attacked by an animal", -15.0, 12.0)
 	_log("%s is attacked by %s!" % [str(c["first_name"]), str(animal.get("name", "an animal"))], "danger")
-	if rng.randf() < 0.22:
+	if not raider and rng.randf() < 0.22:
 		_alert("Predator attack", "%s was attacked by %s near the tree line." % [str(c["first_name"]), str(animal.get("name", "an animal"))], "danger", 240.0)
 	_release_job(c, true)
 	if float(c["health"]) <= 0.0:
-		_kill_colonist(c, str(animal.get("name", "an animal")).to_lower() + " wounds")
+		_kill_colonist(c, "wounds from a raid" if raider else str(animal.get("name", "an animal")).to_lower() + " wounds")
 
 # -----------------------------------------------------------------------------
 # Alerts, log, objectives
@@ -3557,6 +3571,7 @@ func _save_data() -> Dictionary:
 		"last_daily_event_day": last_daily_event_day,
 		"last_autosave_day": last_autosave_day,
 		"game_elapsed_seconds": game_elapsed_seconds,
+		"realm": realm.save_data(),
 	}
 
 func _load_data(data: Dictionary) -> bool:
@@ -3685,6 +3700,11 @@ func _load_data(data: Dictionary) -> bool:
 	active = true
 	game_over = colonists.is_empty()
 	_sync_calendar()
+	var saved_realm = data.get("realm", {})
+	if typeof(saved_realm) != TYPE_DICTIONARY or not realm.load_data(saved_realm):
+		# A colony from before the wider world existed wakes up in one.
+		HFRealmShore.open_river(self)
+		realm.generate(world_seed)
 	# Jobs must point at real colonists, and colonists must point at real jobs.
 	for c in colonists:
 		if int(c.get("job_id", -1)) != -1 and get_job(int(c["job_id"])).is_empty():
