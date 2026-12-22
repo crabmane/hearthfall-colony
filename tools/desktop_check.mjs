@@ -12,9 +12,6 @@
 // --with=wine   start the build through another program
 
 import { spawn, spawnSync } from "node:child_process";
-import dns from "node:dns/promises";
-import net from "node:net";
-import tls from "node:tls";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -123,49 +120,6 @@ function checkClock(shown) {
   if (!(Math.min(apart, 1440 - apart) <= 2)) fail(`the game says ${shown}, and this machine says ${written.toTimeString()}`);
 }
 
-// TEMPORARY: the same steps from outside the game, and the pictures in the log.
-function step(open, event) {
-  return new Promise((resolve) => {
-    const start = Date.now();
-    const socket = open();
-    const end = (result) => resolve({ result, socket, time: Date.now() - start });
-    socket.setTimeout(12_000, () => end("timed out"));
-    socket.on("error", (error) => end(error.code ?? error.message));
-    socket.once(event, () => end("ok"));
-  });
-}
-
-async function probe() {
-  for (const host of ["ipwho.is", "api.open-meteo.com"]) {
-    const start = Date.now();
-    const addresses = await dns.lookup(host, { all: true, verbatim: true }).catch((error) => [{ address: error.code }]);
-    console.log(`PROBE outside: ${host} is ${addresses.map(({ address }) => address)}, ${Date.now() - start} ms`);
-    for (const { address } of addresses) {
-      const tcp = await step(() => net.connect(443, address), "connect");
-      let line = `PROBE   ${address}: ${tcp.result} ${tcp.time} ms`;
-      if (tcp.result === "ok") {
-        const secure = await step(() => tls.connect({ socket: tcp.socket, servername: host }), "secureConnect");
-        const chain = [];
-        let card = secure.result === "ok" ? secure.socket.getPeerCertificate(true) : null;
-        while (card?.issuer && chain.length < 5) {
-          chain.push(card.issuer.CN);
-          card = card.issuerCertificate === card ? null : card.issuerCertificate;
-        }
-        line += `, secure: ${secure.result} ${secure.time} ms, ${secure.socket.getProtocol?.()}, issued by ${chain.join(" < ")}`;
-      }
-      tcp.socket.destroy();
-      console.log(line);
-    }
-  }
-}
-
-function printPictures() {
-  for (const name of fs.readdirSync(out).filter((entry) => entry.endsWith(".jpg"))) {
-    const text = fs.readFileSync(path.join(out, name)).toString("base64");
-    for (let at = 0; at < text.length; at += 4000) console.log(`PICTURE ${name} ${text.slice(at, at + 4000)}`);
-  }
-}
-
 async function check() {
   for (const name of ["first.json", "return.json", "art.json"]) fs.rmSync(path.join(out, name), { force: true });
   unpack();
@@ -204,8 +158,6 @@ async function check() {
   // A weather service that is down is not the build's fault, so this only tells.
   if (askWeather && weather.arrived) console.log(`The real weather arrived: ${weather.shown}.`);
   else if (askWeather) console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}The real weather did not arrive: ${weather.problem} (${weather.answers.join("; ")})`);
-  console.log(["PROBE the game:", ...weather.answers, ...weather.notes].join("\nPROBE "));
-  await probe();
   closeWindow(first.child.pid);
   await finish(first, "closing the window", 60_000);
   checkLog("first");
@@ -224,6 +176,5 @@ try {
   failed = true;
   console.error(`FAILED: ${error.message}`);
 }
-printPictures();
 for (const place of [folder, saves]) fs.rmSync(place, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

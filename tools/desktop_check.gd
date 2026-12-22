@@ -10,7 +10,6 @@ const PATIENCE_SECONDS := 150.0
 var _out := OS.get_environment("DESKTOP_CHECK_OUT")
 var _failures: Array[String] = []
 var _answers: Array[String] = []
-var _notes: Array[String] = []
 var _main: Node
 var _hud: Node
 @onready var _sky: Node = get_node("/root/RealWorld")
@@ -34,14 +33,9 @@ func _play_first() -> void:
 	_main.sim.set_speed(4)
 	if OS.get_environment("DESKTOP_CHECK_WEATHER") == "yes":
 		await _until(func(): return _button(_hud, "USE REAL WEATHER") != null, "the game offers the real weather")
-		await _picture("offer")
 		_note_answers()
 		_press(_hud, "USE REAL WEATHER")
 		await _until(func(): return not _sky.busy, "the weather lookup ends")
-		await _probe()
-		_sky._http.timeout = 60.0
-		_sky.refresh()
-		await _until(func(): return not _sky.busy, "the second lookup ends")
 	var start := _clock()
 	await _until(func(): return _clock() - start >= PLAY_MINUTES, "the colony's clock runs")
 	_main.sim.set_speed(0)
@@ -49,7 +43,7 @@ func _play_first() -> void:
 	# The window is closed from outside next, so the saving is the game's own.
 	_report("first", {
 		"clock": _hud.clock_label.text,
-		"weather": {"arrived": _sky.has_live_weather(), "shown": _hud.weather_label.text, "problem": _sky.last_error, "answers": _answers, "notes": _notes},
+		"weather": {"arrived": _sky.has_live_weather(), "shown": _hud.weather_label.text, "problem": _sky.last_error, "answers": _answers},
 		"colony": _colony(),
 		"machine": _machine(),
 	})
@@ -102,45 +96,6 @@ func _note_answers() -> void:
 	var start := Time.get_ticks_msec()
 	_sky._http.request_completed.connect(func(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
 		_answers.append("result %d, code %d, after %.1f s" % [result, code, (Time.get_ticks_msec() - start) / 1000.0]))
-
-# TEMPORARY: each step of a lookup on its own, with Godot's own network code.
-func _probe() -> void:
-	for host: String in ["ipwho.is", "api.open-meteo.com"]:
-		var start := Time.get_ticks_msec()
-		var addresses := IP.resolve_hostname_addresses(host, IP.TYPE_ANY)
-		_notes.append("%s is %s, %d ms" % [host, addresses, Time.get_ticks_msec() - start])
-		for address: String in addresses:
-			await _probe_address(host, address)
-
-func _probe_address(host: String, address: String) -> void:
-	var path := "/?fields=success" if host == "ipwho.is" else "/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m"
-	var start := Time.get_ticks_msec()
-	var tcp := StreamPeerTCP.new()
-	var error := tcp.connect_to_host(address, 443)
-	while tcp.get_status() == StreamPeerTCP.STATUS_CONNECTING and Time.get_ticks_msec() - start < 12000:
-		await get_tree().process_frame
-		tcp.poll()
-	_notes.append("  %s: connect %d, status %d, %d ms" % [address, error, tcp.get_status(), Time.get_ticks_msec() - start])
-	if tcp.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		return
-	start = Time.get_ticks_msec()
-	var tls := StreamPeerTLS.new()
-	error = tls.connect_to_stream(tcp, host)
-	while tls.get_status() == StreamPeerTLS.STATUS_HANDSHAKING and Time.get_ticks_msec() - start < 12000:
-		await get_tree().process_frame
-		tls.poll()
-	_notes.append("    secure %d, status %d, %d ms" % [error, tls.get_status(), Time.get_ticks_msec() - start])
-	if tls.get_status() != StreamPeerTLS.STATUS_CONNECTED:
-		return
-	start = Time.get_ticks_msec()
-	tls.put_data(("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: GodotEngine/4.7.2.stable (%s)\r\nAccept: application/json\r\nConnection: close\r\n\r\n" % [path, host, OS.get_name()]).to_utf8_buffer())
-	var text := ""
-	while text.is_empty() and tls.get_status() == StreamPeerTLS.STATUS_CONNECTED and Time.get_ticks_msec() - start < 12000:
-		await get_tree().process_frame
-		tls.poll()
-		if tls.get_status() == StreamPeerTLS.STATUS_CONNECTED and tls.get_available_bytes() > 0:
-			text = tls.get_utf8_string(mini(tls.get_available_bytes(), 200))
-	_notes.append("    answer \"%s\", %d ms" % [text.get_slice("\r\n", 0), Time.get_ticks_msec() - start])
 
 ## Every picture and font the project lists has to be in the build and load.
 func _check_art() -> void:
@@ -196,11 +151,7 @@ func _picture(title: String) -> void:
 	for i in 10:
 		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-	var image := get_viewport().get_texture().get_image()
-	image.save_png(_out.path_join(title + ".png"))
-	if image.get_width() > 1280:
-		image.resize(1280, 1280 * image.get_height() / image.get_width(), Image.INTERPOLATE_LANCZOS)
-	image.save_jpg(_out.path_join(title + ".jpg"), 0.8)
+	get_viewport().get_texture().get_image().save_png(_out.path_join(title + ".png"))
 
 ## Written under another name first, so it is never read half done.
 func _report(part: String, facts: Dictionary) -> void:
