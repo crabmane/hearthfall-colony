@@ -15,6 +15,9 @@ const MAX_DISTANCE := 52.0
 const MIN_PITCH := 0.38
 const MAX_PITCH := 1.45
 const MAX_LAMPS := 8
+## How long a landed spell shows, and the share of that a firebolt spends in flight.
+const SPELL_SECONDS := 1.1
+const BOLT_SHARE := 0.35
 const NIGHT_DARKNESS := 0.54
 const PICK_CEILING := 3.0
 const SKIRT_TOP := -0.5
@@ -785,8 +788,20 @@ func _draw_actors(delta: float) -> void:
 			HFModels.colonist(sink, index, 0.0, false, false)
 		else:
 			var moving := float(motion["moving"]) > 0.0
+			var cast: Dictionary = c.get("cast", {})
+			var casting := not moving and not cast.is_empty() and not bool(cast.get("walking", false))
+			if casting:
+				var facing := sim.magic.target_pos(cast) - pos
+				if facing.length() > 0.2:
+					yaw = lerp_angle(yaw, atan2(facing.x, facing.y), minf(1.0, delta * 10.0))
+					motion["yaw"] = yaw
+			var phase := float(motion["phase"]) if moving else anim_time * 5.0 + float(id)
+			var working := casting or state == "working" and not moving
 			sink.place(feet, yaw)
-			HFModels.colonist(sink, index, float(motion["phase"]) if moving else anim_time * 5.0 + float(id), moving, state == "working" and not moving)
+			HFModels.colonist(sink, index, phase, moving, working)
+			HFModels.class_gear(sink, str(c.get("class", "")), phase, moving, working)
+			if casting:
+				_draw_casting(feet, Color(str(HFClasses.spell(str(cast["spell"])).get("color", "#ffffff"))))
 		if id == selected_colonist_id:
 			_ring(feet, 0.42)
 			for step in c.get("path", []):
@@ -823,6 +838,7 @@ func _draw_actors(delta: float) -> void:
 				HFModels.flames(sink, spot, 1.3 + burning * 0.012, anim_time * 1.2 + float(i) * 1.9)
 			HFModels.smoke(_ghost_sink, Vector3(0.0, roof + 0.4, 0.0), anim_time * 1.4, id + 7, 1.0)
 	_realm_layer.draw(self, sim, sink, delta)
+	_draw_spells()
 	_draw_selection()
 	_draw_tool()
 	_actors.commit()
@@ -836,6 +852,46 @@ func _draw_raider(raider: Dictionary, motion: Dictionary) -> void:
 	var fighting := not moving and not foe.is_empty() and Vector2(foe["pos"]).distance_to(Vector2(raider["pos"])) < 1.6
 	var phase := float(motion["phase"]) if moving else anim_time * (5.0 if fighting else 2.0) + float(id)
 	HFRealmModels.raider(_actor_sink, id, sim.realm.color_of(sim.realm.faction(int(raider["faction"]))), phase, moving, fighting, not raider.get("loot", {}).is_empty())
+
+## Motes that circle and climb around a colonist who is casting.
+func _draw_casting(feet: Vector3, color: Color) -> void:
+	_actor_sink.place(feet)
+	for i in 6:
+		var climb := fposmod(anim_time * 0.7 + float(i) / 6.0, 1.0)
+		var angle := TAU * float(i) / 6.0 + anim_time * 3.0
+		var size := 0.09 * (1.0 - climb * 0.6)
+		_actor_sink.glow_ball(Vector3(cos(angle) * 0.36, 0.1 + climb * 0.95, sin(angle) * 0.36), Vector3(size, size, size), color)
+
+## Spells that have just landed. Each is stamped when first seen, so it plays
+## out at the same pace whatever the speed of the game.
+func _draw_spells() -> void:
+	for effect in sim.magic.effects:
+		if not effect.has("seen"):
+			effect["seen"] = anim_time
+		var age := (anim_time - float(effect["seen"])) / SPELL_SECONDS
+		if age < 0.0 or age >= 1.0:
+			continue
+		var def := HFClasses.spell(str(effect["spell"]))
+		var color := Color(str(def["color"]))
+		var from: Vector2 = effect["from"]
+		var to: Vector2 = effect["to"]
+		if str(effect["spell"]) == "firebolt" and age < BOLT_SHARE:
+			for i in 4:
+				var along := maxf(0.0, age / BOLT_SHARE - float(i) * 0.09)
+				var at := from.lerp(to, along)
+				var size := 0.24 - 0.045 * float(i)
+				_actor_sink.place(Vector3(at.x, 0.55 + 0.25 * sin(along * PI), at.y))
+				_actor_sink.glow_ball(Vector3.ZERO, Vector3(size, size, size), color if i > 0 else Color("#ffe2a0"))
+			continue
+		var spread := float(def.get("radius", 0.75)) * sqrt(age)
+		var fade := 1.0 - age
+		_actor_sink.place(Vector3(to.x, 0.0, to.y))
+		for i in 12:
+			var angle := TAU * float(i) / 12.0
+			var out := Vector3(cos(angle), 0.0, sin(angle))
+			_actor_sink.glow_box(out * spread + Vector3(0.0, 0.03, 0.0), Vector3(0.06, 0.04 * fade, 0.34 * fade * minf(1.0, spread)), color, -angle)
+			var mote := 0.12 * fade
+			_actor_sink.glow_ball(out * spread * 0.6 + Vector3(0.0, 0.15 + age * (0.7 + 0.5 * HFModels.rand(i, 2, 71)), 0.0), Vector3(mote, mote, mote), color)
 
 ## Remembers where a creature was last frame, to face it the way it walks.
 func _motion_for(key: String, pos: Vector2, delta: float) -> Dictionary:
@@ -896,8 +952,28 @@ func _draw_tool() -> void:
 		if not b.is_empty():
 			_fill(rect, 0.02, Color(INVALID, 0.24))
 		_outline(_actor_glow, rect, 0.035, INVALID, 0.06 if not b.is_empty() else 0.04)
+	elif tool_mode.begins_with("spell:"):
+		_draw_spell_target(tool_mode.trim_prefix("spell:"), tile_rect)
 	elif tool_mode.is_empty():
 		_outline(_ghosts, tile_rect, 0.03, Color(HOVER, 0.32), 0.04)
+
+## Marks what a spell would land on, in its color; gray where it would do nothing.
+func _draw_spell_target(spell_id: String, tile_rect: Rect2) -> void:
+	var def := HFClasses.spell(spell_id)
+	var b := sim.building_at(hover_tile)
+	var target := sim.magic.target_from_hit(str(def["target"]), {
+		"tile": hover_tile,
+		"animal_id": int(sim.animal_at_tile(hover_tile).get("id", -1)),
+		"colonist_id": int(sim.colonist_at_tile(hover_tile).get("id", -1)),
+		"building_id": int(b.get("id", -1)),
+	})
+	var useful := not target.is_empty() and sim.magic.refusal(spell_id, target).is_empty()
+	var color := Color(str(def["color"])) if useful else Color("#8b8a7a")
+	var rect := tile_rect
+	if str(def["target"]) == "building" and not b.is_empty():
+		rect = Rect2(Vector2(b["origin"]), Vector2(b["size"]))
+	_fill(rect, 0.02, Color(color, 0.2))
+	_outline(_actor_glow, rect, 0.03, color, 0.05)
 
 ## A flat tinted patch over part of the ground.
 func _fill(rect: Rect2, height: float, color: Color) -> void:

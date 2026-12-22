@@ -68,6 +68,12 @@ var order_buttons: Dictionary = {}
 var orders_active_box: VBoxContainer
 var orders_signature: String = ""
 
+# Spells
+var spells_panel: PanelContainer
+var spell_buttons: Dictionary = {}
+var auto_cast_button: Button
+var class_buttons: Dictionary = {}
+
 # Inspector
 var inspector_panel: PanelContainer
 var inspector_scroll: ScrollContainer
@@ -233,6 +239,7 @@ func set_tool_state(mode: String, key: String = "") -> void:
 	tool_key = key
 	selected_build_key = key if mode.begins_with("build:") else ""
 	_update_build_card_selection()
+	_refresh_spells()
 	_update_hover_bar()
 
 func set_hover_info(text: String) -> void:
@@ -286,7 +293,7 @@ func handle_escape() -> bool:
 		cancel_requested.emit()
 		set_tool_state("", "")
 		return true
-	if build_panel.visible or orders_panel.visible or log_panel.visible:
+	if build_panel.visible or orders_panel.visible or spells_panel.visible or log_panel.visible:
 		_close_panels()
 		return true
 	if inspector_panel.visible:
@@ -421,6 +428,7 @@ func _build_game_ui() -> void:
 	_build_toasts()
 	_build_build_panel()
 	_build_orders_panel()
+	_build_spells_panel()
 	_build_log_panel()
 	_build_inspector()
 	_build_sky_offer()
@@ -522,6 +530,7 @@ func _build_left_rail() -> void:
 	for entry in [
 		["build", "cabin", "BUILD"],
 		["orders", "axe", "ORDERS"],
+		["spells", "herbs", "SPELLS"],
 		["people", "colonist_00", "PEOPLE"],
 		["work", "tools", "WORK"],
 		["world", "stockpile", "WORLD"],
@@ -629,6 +638,8 @@ func _layout_hud() -> void:
 	if orders_panel != null:
 		orders_panel.position = Vector2(150, 242)
 		orders_panel.size = Vector2(260, clampf(size.y - 300.0, 380.0, 560.0))
+	if spells_panel != null:
+		spells_panel.position = Vector2(150, 242)
 
 func _update_hover_bar() -> void:
 	if hover_label == null:
@@ -643,6 +654,8 @@ func _update_hover_bar() -> void:
 		hint = "Click an animal to mark it for the hunt · right-click to cancel"
 	elif tool_mode == "demolish":
 		hint = "Click a building to dismantle it · right-click to cancel"
+	elif tool_mode.begins_with("spell:"):
+		hint = str(HFClasses.spell(tool_mode.trim_prefix("spell:")).get("hint", "")) + " · right-click to cancel"
 	if not hint.is_empty() and not hover_text.is_empty():
 		hover_label.text = hint + "   |   " + hover_text
 	elif not hint.is_empty():
@@ -898,6 +911,86 @@ func _close_orders_panel() -> void:
 	set_tool_state("", "")
 	_set_rail_active("")
 
+func _build_spells_panel() -> void:
+	spells_panel = HFUI.panel(Color("#17231c"), Color("#4a604a"), 10.0, 2)
+	spells_panel.custom_minimum_size = Vector2(260, 0)
+	spells_panel.visible = false
+	spells_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	game_ui.add_child(spells_panel)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	spells_panel.add_child(box)
+	var header := HBoxContainer.new()
+	box.add_child(header)
+	var title := HFUI.eyebrow("Spells", HFUI.AMBER)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close := HFUI.button("×", 24, 13)
+	close.custom_minimum_size = Vector2(24, 22)
+	close.pressed.connect(_close_spells_panel)
+	header.add_child(close)
+	box.add_child(HFUI.label("Choose a spell, then point at its target.", 11, HFUI.MUTED))
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 2)
+	box.add_child(list)
+	for spell_id in HFClasses.SPELL_ORDER:
+		var button := HFUI.icon_button(HFAssets.tex(str(HFClasses.spell(spell_id)["icon"])), "", 228)
+		button.custom_minimum_size = Vector2(228, 32)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.pressed.connect(_on_spell_pressed.bind(spell_id))
+		list.add_child(button)
+		spell_buttons[spell_id] = button
+	auto_cast_button = HFUI.button("", 228, 11)
+	auto_cast_button.custom_minimum_size = Vector2(228, 28)
+	auto_cast_button.tooltip_text = "When on, casters help by themselves: they mend the badly hurt, smother fires, and drive off predators. When off, they wait for your orders."
+	auto_cast_button.pressed.connect(_on_auto_cast_pressed)
+	box.add_child(auto_cast_button)
+
+func _on_spell_pressed(spell_id: String) -> void:
+	var tool := "spell:" + spell_id
+	if tool_mode == tool:
+		cancel_requested.emit()
+		set_tool_state("", "")
+		return
+	var reason := sim.magic.availability(spell_id)
+	if not reason.is_empty():
+		toast(reason, true)
+		return
+	order_requested.emit(tool)
+	set_tool_state(tool, "")
+
+func _on_auto_cast_pressed() -> void:
+	sim.magic.auto_cast = not sim.magic.auto_cast
+	_refresh_spells()
+
+func _refresh_spells() -> void:
+	if sim == null or spells_panel == null or not spells_panel.visible:
+		return
+	for spell_id in spell_buttons:
+		var button: Button = spell_buttons[spell_id]
+		var def := HFClasses.spell(spell_id)
+		var caster := str(HFClasses.CLASSES[str(def["class"])]["name"]).to_lower()
+		var learned := sim.colonists.any(func(c): return HFClasses.knows(c, spell_id))
+		var reason := sim.magic.availability(spell_id)
+		if learned:
+			button.text = "%s · %d mana" % [str(def["name"]), int(def["mana"])]
+		else:
+			button.text = "%s · level %d %s" % [str(def["name"]), int(def["level"]), caster]
+		button.tooltip_text = str(def["desc"]) + ("" if reason.is_empty() else "\n" + reason)
+		button.add_theme_color_override("font_color", HFUI.PARCHMENT if reason.is_empty() else HFUI.SUBTLE)
+		button.add_theme_color_override("icon_normal_color", HFUI.PARCHMENT if reason.is_empty() else HFUI.SUBTLE)
+		if tool_mode == "spell:" + spell_id:
+			button.add_theme_stylebox_override("normal", HFUI.style_box(Color("#49371f"), HFUI.AMBER_LIGHT, 8.0, 2, 2))
+		else:
+			button.add_theme_stylebox_override("normal", HFUI.style_box(HFUI.PANEL_LIGHT, HFUI.BORDER, 8.0, 2, 2))
+	auto_cast_button.text = "CASTERS ACT ALONE: %s" % ("ON" if sim.magic.auto_cast else "OFF")
+
+func _close_spells_panel() -> void:
+	spells_panel.visible = false
+	cancel_requested.emit()
+	set_tool_state("", "")
+	_set_rail_active("")
+
 func _build_log_panel() -> void:
 	log_panel = HFUI.panel(Color("#101813"), Color("#3f5042"), 8.0, 2)
 	log_panel.size = Vector2(380, 210)
@@ -1058,7 +1151,7 @@ func _build_people_list() -> void:
 		var name := HFUI.medium_label(str(c["name"]), 12, HFUI.PARCHMENT)
 		name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		info.add_child(name)
-		var status := HFUI.label(sim.colonist_status_text(c), 10, HFUI.MUTED)
+		var status := HFUI.label(_class_and_status(c), 10, HFUI.MUTED)
 		status.clip_text = true
 		status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		info.add_child(status)
@@ -1074,6 +1167,9 @@ func _build_people_list() -> void:
 		mood_value.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		mood_row.add_child(mood_value)
 		inspector_refs[int(c["id"])] = {"status": status, "mood": mood_bar, "mood_value": mood_value}
+
+func _class_and_status(c: Dictionary) -> String:
+	return "%s · %s" % [HFClasses.class_title(c), sim.colonist_status_text(c)]
 
 func _build_colonist_detail() -> void:
 	var c := sim.colonist_by_id(inspector_colonist_id)
@@ -1114,6 +1210,7 @@ func _build_colonist_detail() -> void:
 	age.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	identity_text.add_child(age)
 	inspector_refs["identity_status"] = status
+	_build_class_section(c)
 	# Mood
 	var mood_section := _inspector_section("Mood")
 	var mood_top := HBoxContainer.new()
@@ -1210,6 +1307,95 @@ func _build_colonist_detail() -> void:
 		var trait_desc := HFUI.label(str(trait_def.get("desc", "")), 10, HFUI.MUTED)
 		trait_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		traits_section.add_child(trait_desc)
+
+func _build_class_section(c: Dictionary) -> void:
+	var section := _inspector_section("Class")
+	var top := HBoxContainer.new()
+	section.add_child(top)
+	var name := HFUI.medium_label(HFClasses.class_title(c), 14, HFClasses.color(c))
+	name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(name)
+	var level := HFUI.label("", 11, HFUI.PARCHMENT)
+	top.add_child(level)
+	var desc := HFUI.label(str(HFClasses.class_def(c).get("desc", "")), 10, HFUI.MUTED)
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	section.add_child(desc)
+	inspector_refs["class_level"] = level
+	inspector_refs["class_xp"] = _add_class_bar(section, "Learning", HFUI.AMBER)["bar"]
+	if HFClasses.is_caster(c):
+		inspector_refs["class_mana"] = _add_class_bar(section, "Mana", Color("#7fa6d8"))
+		var spells := HFUI.label("", 10, HFUI.MUTED)
+		spells.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		section.add_child(spells)
+		inspector_refs["class_spells"] = spells
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	section.add_child(grid)
+	class_buttons = {}
+	for class_id in HFClasses.CLASS_ORDER:
+		var def: Dictionary = HFClasses.CLASSES[class_id]
+		var button := HFUI.button(str(def["name"]).to_upper(), 0, 10)
+		button.custom_minimum_size.y = 26
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.tooltip_text = str(def["desc"])
+		if class_id == str(c["class"]):
+			button.add_theme_stylebox_override("normal", HFUI.style_box(Color("#49371f"), HFUI.AMBER_LIGHT, 6.0, 2, 1))
+		else:
+			button.add_theme_stylebox_override("normal", HFUI.style_box(Color("#1a2820"), Color("#3e5140"), 6.0, 1, 1))
+			button.pressed.connect(_ask_class_change.bind(int(c["id"]), class_id))
+		grid.add_child(button)
+		class_buttons[class_id] = button
+	_refresh_class_section(c)
+
+func _add_class_bar(parent: VBoxContainer, title: String, color: Color) -> Dictionary:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+	var label := HFUI.label(title, 10, HFUI.MUTED)
+	label.custom_minimum_size = Vector2(56, 0)
+	row.add_child(label)
+	var bar := HFUI.bar(0.0, 1.0, color, 0.0, 7.0)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(bar)
+	var value := HFUI.label("", 10, HFUI.PARCHMENT)
+	row.add_child(value)
+	return {"bar": bar, "value": value}
+
+func _refresh_class_section(c: Dictionary) -> void:
+	if not inspector_refs.has("class_level"):
+		return
+	inspector_refs["class_level"].text = "Level %d" % HFClasses.level(c)
+	inspector_refs["class_xp"].value = HFClasses.level_progress(c)
+	if not inspector_refs.has("class_mana"):
+		return
+	var most := HFClasses.max_mana(c)
+	inspector_refs["class_mana"]["bar"].value = float(c["mana"]) / most
+	inspector_refs["class_mana"]["value"].text = "%d / %d" % [int(c["mana"]), int(most)]
+	var known: Array = []
+	var coming: Array = []
+	for spell_id in HFClasses.class_def(c)["spells"]:
+		var def := HFClasses.spell(spell_id)
+		if HFClasses.knows(c, spell_id):
+			known.append(str(def["name"]))
+		else:
+			coming.append("%s at level %d" % [str(def["name"]), int(def["level"])])
+	var text := "Knows " + ", ".join(known) + "."
+	if not coming.is_empty():
+		text += " Learns " + ", ".join(coming) + "."
+	inspector_refs["class_spells"].text = text
+
+func _ask_class_change(colonist_id: int, class_id: String) -> void:
+	var c := sim.colonist_by_id(colonist_id)
+	if c.is_empty():
+		return
+	var title := str(HFClasses.CLASSES[class_id]["name"]).to_lower()
+	confirm_action("Train %s as %s %s? What they learned as a %s is kept if they ever go back, but any mana is lost." % [str(c["first_name"]), "an" if title[0] in "aeiou" else "a", title, HFClasses.class_title(c).to_lower()], func():
+		if sim.magic.set_class(colonist_id, class_id):
+			_rebuild_inspector()
+	)
 
 func _inspector_section(title: String) -> VBoxContainer:
 	var panel := HFUI.panel(Color("#1b2820"), Color("#3d5040"), 8.0, 1)
@@ -1441,7 +1627,7 @@ func _refresh_inspector() -> void:
 				var refs: Dictionary = inspector_refs.get(int(c["id"]), {})
 				if refs.is_empty():
 					continue
-				refs["status"].text = sim.colonist_status_text(c)
+				refs["status"].text = _class_and_status(c)
 				refs["mood"].value = float(c["mood"])
 				refs["mood"].add_theme_stylebox_override("fill", _bar_fill(HFUI.mood_color(float(c["mood"]))))
 				refs["mood_value"].text = "%d" % int(c["mood"])
@@ -1477,6 +1663,7 @@ func _refresh_inspector() -> void:
 				if float(c["injury"]) > 0.0:
 					notes.append("Injury %d%%" % int(c["injury"]))
 				inspector_refs["health_note"].text = " · ".join(notes) if not notes.is_empty() else "No active injury or illness."
+			_refresh_class_section(c)
 			if inspector_refs.has("work_status"):
 				inspector_refs["work_status"].text = sim.colonist_status_text(c)
 			for skill_id in HFDefs.SKILLS.keys():
@@ -1769,12 +1956,14 @@ func _build_help_overlay() -> void:
 		["Break ground", "Farm plots grow grain or pumpkins when the weather cooperates. Sowing and harvesting happen automatically."],
 		["Build a cookhouse", "Raw food fills bellies, but warm meals restore more and lift moods. Cooks work automatically when ingredients are available."],
 		["Watch the stores", "Food spoils faster in heat. A food shed preserves it. Use the top bar to see total nutrition."],
+		["Know your classes", "Warriors, rangers, artisans, mages, healers, and druids are each better at some work, and grow by doing it. Open a settler to see or change theirs."],
 	])
 	_add_help_card(columns, "THE WORK ROTA", [
 		["Set priorities", "Open Work and click a cell to cycle 0–4. Higher priorities are chosen first. 0 means never."],
 		["They act for themselves", "Colonists eat, sleep, wash, warm up, socialize, and seek care without being told."],
 		["Emergencies come first", "Fire, injury, hunger, and predators interrupt ordinary work. Give firefighters and doctors high priorities."],
 		["Inspect everyone", "Click a settler or use People to see needs, mood reasons, skills, health, and relationships."],
+		["Cast spells", "Mages, healers, and druids cast by themselves in need, or on your order from Spells. Mana returns with time, faster in sleep and near standing stones."],
 	])
 	_add_help_card(columns, "A LIVING WORLD", [
 		["Time and weather", "The sky keeps your computer's time and season, and can match your real weather too. REAL SKY in the menu changes that, or brings back eight-day seasons. Temperature, rain, snow, storms, and heat affect crops, travel, mood, and fire."],
@@ -2817,6 +3006,16 @@ func _on_rail_pressed(name: String) -> void:
 				_set_rail_active("orders")
 			else:
 				_set_rail_active("")
+		"spells":
+			var opening := not spells_panel.visible
+			_close_panels(false)
+			if opening:
+				spells_panel.visible = true
+				cancel_requested.emit()
+				set_tool_state("", "")
+				_set_rail_active("spells")
+			else:
+				_set_rail_active("")
 		"people":
 			if inspector_panel.visible and inspector_mode == "list":
 				close_inspector()
@@ -2856,6 +3055,8 @@ func _close_panels(cancel_tool: bool = true) -> void:
 		build_panel.visible = false
 	if orders_panel != null:
 		orders_panel.visible = false
+	if spells_panel != null:
+		spells_panel.visible = false
 	if log_panel != null:
 		log_panel.visible = false
 	if cancel_tool and not tool_mode.is_empty():
@@ -2910,6 +3111,7 @@ func _refresh_game() -> void:
 	_refresh_speed_buttons()
 	_refresh_objectives()
 	_refresh_orders()
+	_refresh_spells()
 	_refresh_alerts()
 	_refresh_log()
 	_refresh_inspector()

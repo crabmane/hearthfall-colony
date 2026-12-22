@@ -29,9 +29,10 @@ func _run() -> void:
 	_check_raid(true)
 	_check_cut_off(false)
 	_check_cut_off(true)
+	_check_spells_on_raiders()
 	_check_factions_act()
 	_check_saves()
-	_check(_finished == 11, "every check ran to its end")
+	_check(_finished == 12, "every check ran to its end")
 	if _failures == 0:
 		print("REALM_OK")
 	quit(1 if _failures > 0 else 0)
@@ -258,6 +259,49 @@ func _check_cut_off(shut_in: bool) -> void:
 	_check(int(sim.stats.get("raiders", 0)) == 0, "nobody had to bring them down")
 	sim.free()
 	_finished += 1
+
+# Raiders are people: fire stops them, but the spell that calms beasts does not
+# touch them. A calmed raider would go on fighting while no one fought back.
+func _check_spells_on_raiders() -> void:
+	var sim := _colony()
+	var realm := sim.realm
+	sim.magic.auto_cast = false
+	realm._start_raid(_first(sim, "hostile", "raiders"), {"water": false, "size": 1})
+	var raider: Dictionary = realm._raiders()[0]
+	var hit := {"animal_id": int(raider["id"])}
+	for spell_id: String in ["calm_beast", "firebolt"]:
+		var def := HFClasses.spell(spell_id)
+		var caster: Dictionary = sim.colonists.filter(func(c): return str(c["class"]) == str(def["class"]))[0]
+		caster["class_xp"][str(def["class"])] = HFClasses.xp_for_level(int(def["level"]))
+		caster["mana"] = HFClasses.max_mana(caster)
+		raider["pos"] = Vector2(caster["pos"]) + Vector2(1.0, 0.0)
+		if spell_id == "calm_beast":
+			_check(not bool(sim.magic.order(spell_id, hit)["ok"]), "a raider cannot be calmed like a beast")
+			sim.magic.cancel_cast(caster)
+			sim.magic._cast_unasked(caster)
+			_check(caster["cast"].is_empty(), "and no druid tries it unasked")
+			continue
+		raider["loot"] = {"wood": 3}
+		var lying := _lying_about(sim, "wood")
+		for cast in 12:
+			if realm._raiders().is_empty():
+				break
+			caster["mana"] = HFClasses.max_mana(caster)
+			_check(bool(sim.magic.order(spell_id, hit)["ok"]), "a mage can burn a raider")
+			for step in 60:
+				sim.magic.tick(caster, 0.05, 0.0)
+		_check(realm._raiders().is_empty() and int(realm.raid["downed"]) == 1, "fire brings a raider down")
+		_check(_lying_about(sim, "wood") == lying + 3, "who drops what they took")
+		_check(int(sim.stats.get("hunts", 0)) == 0, "and is not counted as game")
+	sim.free()
+	_finished += 1
+
+func _lying_about(sim: ColonySim, resource: String) -> int:
+	var total := 0
+	for pile in sim.piles:
+		if str(pile["resource"]) == resource:
+			total += int(pile["qty"])
+	return total
 
 func _check_factions_act() -> void:
 	var sim := _colony(7)

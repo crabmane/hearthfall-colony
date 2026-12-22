@@ -430,6 +430,10 @@ func _handle_world_click(hit: Dictionary) -> void:
 		else:
 			hud.toast(sim.mark_hunt(animal_id))
 		return
+	if tool_mode.begins_with("spell:"):
+		var result := sim.magic.order(tool_mode.trim_prefix("spell:"), hit)
+		hud.toast(str(result["text"]), not bool(result["ok"]))
+		return
 	if tool_mode == "demolish":
 		var building := sim.get_building(building_id) if building_id != -1 else {}
 		if building.is_empty():

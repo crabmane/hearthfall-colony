@@ -100,6 +100,8 @@ var pending_regrow_check: float = 0.0
 var game_elapsed_seconds: float = 0.0
 # The world beyond this map: its factions, traders, raiders and the colony's boats.
 var realm := HFRealm.new(self)
+## Colonist classes and spellcasting.
+var magic := ColonyMagic.new(self)
 
 # -----------------------------------------------------------------------------
 # Lifecycle
@@ -151,10 +153,12 @@ func new_colony(seed_value: int = 0) -> void:
 		"days": 1, "built": 0, "gathered": 0, "meals": 0, "deaths": 0,
 		"hunts": 0, "treated": 0, "research": 0, "started": int(Time.get_unix_time_from_system()),
 	}
+	magic.reset()
 	_sync_calendar()
 	_generate_world()
 	HFRealmShore.open_river(self)
 	_setup_starting_colony()
+	magic.assign_founders()
 	_setup_relationships()
 	_spawn_initial_wildlife()
 	_ensure_objectives()
@@ -930,6 +934,7 @@ func _add_colonist(spawn_tile: Vector2i) -> Dictionary:
 		existing["relationships"][str(colonist["id"])] = rng.randi_range(-6, 18)
 		colonist["relationships"][str(existing["id"])] = existing["relationships"][str(colonist["id"])]
 	colonists.append(colonist)
+	magic.assign_missing()
 	_recompute_mood(colonist)
 	return colonist
 
@@ -975,6 +980,8 @@ func _update_colonists(sim_dt: float, game_minutes: float) -> void:
 func _update_colonist(c: Dictionary, sim_dt: float, game_minutes: float) -> void:
 	_tick_needs(c, game_minutes / 60.0, game_minutes)
 	if bool(c.get("dead", false)) or not colonists.has(c):
+		return
+	if magic.tick(c, sim_dt, game_minutes / 60.0):
 		return
 	if c["state"] != "sleeping" and not _is_need_action(c):
 		_try_need_interrupt(c)
@@ -1527,7 +1534,7 @@ func _advance_path(c: Dictionary, sim_dt: float) -> bool:
 	var injury_penalty := 1.0 - minf(0.45, float(c["injury"]) / 150.0)
 	var fatigue_penalty := 0.78 + minf(0.22, float(c["needs"]["fatigue"]) / 450.0)
 	var weather_move := float(HFDefs.WEATHER.get(weather, {}).get("move", 1.0))
-	var speed_tiles := 2.35 * injury_penalty * fatigue_penalty * weather_move
+	var speed_tiles := 2.35 * injury_penalty * fatigue_penalty * weather_move * HFClasses.bonus(c, "speed")
 	var budget := speed_tiles * sim_dt
 	while budget > 0.0 and not path.is_empty():
 		var next_tile: Vector2i = path[0]
@@ -2135,7 +2142,7 @@ func _tick_work(c: Dictionary, sim_dt: float) -> void:
 			_finish_job(c, job)
 			return
 		var water_bonus := 1.2 if _near_built("well", building_center(b), 8.0) else 0.0
-		var fighting := 2.4 + skill_value(c, "labor") * 0.35 + water_bonus
+		var fighting := (2.4 + skill_value(c, "labor") * 0.35 + water_bonus) * HFClasses.job_bonus(c, "fire")
 		b["burning"] = maxf(0.0, float(b["burning"]) - fighting * sim_dt)
 		c["action_text"] = "Fighting the fire"
 		if rng.randf() < 0.0018 * sim_dt * 60.0:
@@ -2196,6 +2203,7 @@ func _work_speed(c: Dictionary, job: Dictionary) -> float:
 	var speed := 0.72 + skill * 0.035
 	speed *= 0.78 + float(c["mood"]) / 220.0
 	speed *= trait_mod(c, "work", 1.0)
+	speed *= HFClasses.job_bonus(c, _job_category(str(job["type"])))
 	if is_night() and has_trait(c, "night_owl"):
 		speed *= float(HFDefs.TRAITS["night_owl"].get("night_work", 1.18))
 	if research_index > 0:
@@ -2242,6 +2250,7 @@ func _finish_job(c: Dictionary, job: Dictionary) -> void:
 			_complete_fire(c, job)
 		"haul":
 			pass
+	magic.job_finished(c, _job_category(str(job["type"])))
 	if int(job.get("building_id", -1)) != -1 and str(job["type"]) in ["cook", "craft", "study"]:
 		var b := get_building(int(job["building_id"]))
 		if not b.is_empty():
@@ -2426,6 +2435,7 @@ func _attack_animal(c: Dictionary, job: Dictionary, animal: Dictionary) -> void:
 	var damage := rng.randf_range(5.0, 9.0) + combat * 1.4
 	if resource_qty("tools") > 0:
 		damage += 1.5
+	damage *= HFClasses.bonus(c, "damage")
 	animal["hp"] = float(animal["hp"]) - damage
 	animal["hostile"] = true
 	animal["defensive"] = true
@@ -2433,9 +2443,10 @@ func _attack_animal(c: Dictionary, job: Dictionary, animal: Dictionary) -> void:
 	_gain_skill(c, "combat", 0.6)
 	if float(animal["hp"]) <= 0.0:
 		_complete_hunt(c, job, animal)
+		magic.job_finished(c, "hunt")
 		return
 	if rng.randf() < 0.5:
-		var retaliation := float(animal.get("damage", 3.0)) * rng.randf_range(0.55, 1.0)
+		var retaliation := float(animal.get("damage", 3.0)) * rng.randf_range(0.55, 1.0) * HFClasses.bonus(c, "armor")
 		c["health"] = maxf(1.0, float(c["health"]) - retaliation)
 		c["injury"] = clampf(float(c["injury"]) + retaliation * 0.65, 0.0, 100.0)
 		_add_mood(c, "Hurt in the raid" if bool(animal.get("raider", false)) else "Hurt while hunting", -7.0, 6.0)
@@ -3278,7 +3289,8 @@ func _update_animals(sim_dt: float, game_minutes: float) -> void:
 				if not path.is_empty():
 					animal["path"] = path
 		_advance_animal(animal, sim_dt)
-		if bool(animal.get("hostile", false)) and Vector2(animal["pos"]).distance_to(COLONY_CENTER) > 20.0 and rng.randf() < 0.002:
+		var far_off := Vector2(animal["pos"]).distance_to(COLONY_CENTER) > 20.0
+		if far_off and (bool(animal.get("calmed", false)) or bool(animal.get("hostile", false)) and rng.randf() < 0.002):
 			animals.erase(animal)
 
 func _advance_animal(animal: Dictionary, sim_dt: float) -> void:
@@ -3319,6 +3331,7 @@ func _animal_attack(animal: Dictionary, c: Dictionary) -> void:
 	animal["attack_cooldown"] = 2.2
 	var damage := float(animal.get("damage", 3.0)) * rng.randf_range(0.7, 1.15)
 	damage *= 1.0 - clampf(colony_defense() * 0.014, 0.0, 0.45)
+	damage *= HFClasses.bonus(c, "armor")
 	c["health"] = maxf(0.0, float(c["health"]) - damage)
 	c["injury"] = clampf(float(c["injury"]) + damage * 0.7, 0.0, 100.0)
 	var raider := bool(animal.get("raider", false))
@@ -3572,6 +3585,7 @@ func _save_data() -> Dictionary:
 		"last_autosave_day": last_autosave_day,
 		"game_elapsed_seconds": game_elapsed_seconds,
 		"realm": realm.save_data(),
+		"magic_auto_cast": magic.auto_cast,
 	}
 
 func _load_data(data: Dictionary) -> bool:
@@ -3714,6 +3728,8 @@ func _load_data(data: Dictionary) -> bool:
 	for job in jobs:
 		if int(job.get("worker_id", -1)) != -1 and colonist_by_id(int(job["worker_id"])).is_empty():
 			job["worker_id"] = -1
+	magic.auto_cast = bool(data.get("magic_auto_cast", true))
+	magic.after_load()
 	_recompute_all_moods()
 	_scan_jobs()
 	changed.emit()
