@@ -53,12 +53,24 @@ func _draw() -> void:
 			var mark := world.world_to_canvas(above)
 			draw_circle(mark, 7.0, Color(0.72, 0.22, 0.16, 0.86))
 			_text(font, mark + Vector2(0, 4), "!", 11, Color("#fff0d0"))
+	if near:
+		_draw_visitors(font)
 	if world.selected_building_id != -1:
 		var b := sim.get_building(world.selected_building_id)
 		if not b.is_empty() and float(b.get("burning", 0.0)) > 0.0:
 			var top := _above_building(b, 0.9)
 			if world.is_in_view(top):
 				_text(font, world.world_to_canvas(top), "BURNING", 11, Color("#e06955"))
+
+## Who has come to trade, over their heads.
+func _draw_visitors(font: Font) -> void:
+	for v in sim.realm.visits:
+		var pos := Vector2(v["pos"])
+		var above := Vector3(pos.x, 2.1 if bool(v["water"]) else 1.25, pos.y)
+		if world.is_in_view(above):
+			var f := sim.realm.faction(int(v["faction"]))
+			draw_string_outline(font, world.world_to_canvas(above) + Vector2(-80, 0), str(f["name"]), HORIZONTAL_ALIGNMENT_CENTER, 160, 11, 3, Color(0.04, 0.06, 0.05, 0.85))
+			draw_string(font, world.world_to_canvas(above) + Vector2(-80, 0), str(f["name"]), HORIZONTAL_ALIGNMENT_CENTER, 160, 11, sim.realm.color_of(f).lightened(0.35))
 
 func _draw_colonist(font: Font, c: Dictionary, near: bool) -> void:
 	var pos := Vector2(c["pos"])

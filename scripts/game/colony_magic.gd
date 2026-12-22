@@ -299,11 +299,13 @@ func refusal(spell_id: String, target: Dictionary) -> String:
 	var id := int(target.get("id", -1))
 	match spell_id:
 		"firebolt":
-			return "That animal is gone." if _sim._get_animal(id).is_empty() else ""
+			return "They are gone." if _sim._get_animal(id).is_empty() else ""
 		"calm_beast":
 			var animal := _sim._get_animal(id)
 			if animal.is_empty():
 				return "That animal is gone."
+			if bool(animal.get("raider", false)):
+				return "Raiders are no beasts to be calmed."
 			return "" if bool(animal.get("hostile", false)) else "That animal means no harm."
 		"quench":
 			return "" if float(_sim.get_building(id).get("burning", 0.0)) > 0.0 else "That building is not on fire."
@@ -356,8 +358,9 @@ func _find_need(c: Dictionary, spell_id: String, reach: float) -> Dictionary:
 	match spell_id:
 		"firebolt", "calm_beast":
 			for animal in _sim.animals:
-				if bool(animal.get("hostile", false)) and here.distance_to(Vector2(animal["pos"])) <= reach:
-					return {"kind": "animal", "id": int(animal["id"])}
+				var target := {"kind": "animal", "id": int(animal["id"])}
+				if bool(animal.get("hostile", false)) and here.distance_to(Vector2(animal["pos"])) <= reach and refusal(spell_id, target).is_empty():
+					return target
 		"quench":
 			for b in _sim.buildings:
 				if float(b.get("burning", 0.0)) > 0.0 and here.distance_to(_sim.building_center(b)) <= reach:

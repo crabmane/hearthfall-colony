@@ -392,7 +392,7 @@ func _handle_key(event: InputEventKey) -> void:
 				world.reset_view()
 
 func _modal_open() -> bool:
-	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible or hud.sky_overlay.visible
+	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible or hud.sky_overlay.visible or hud.realm_overlay.visible
 
 ## Acts on what the cursor pointed at; `hit` comes from the world's pick().
 func _handle_world_click(hit: Dictionary) -> void:
@@ -451,10 +451,13 @@ func _handle_world_click(hit: Dictionary) -> void:
 				hud.toast(error, true)
 		)
 		return
-	# No active order: inspect a colonist, then a building, then the ground.
+	# No active order: inspect a colonist, then a visitor, a building, or the ground.
 	if colonist_id != -1:
 		world.select_colonist(colonist_id)
 		hud.show_colonist(colonist_id)
+		return
+	if int(hit.get("visit_id", -1)) != -1:
+		hud.show_visitor(int(hit["visit_id"]))
 		return
 	if building_id != -1:
 		world.select_building(building_id)
