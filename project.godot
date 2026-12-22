@@ -85,6 +85,10 @@ pause={
 ]
 }
 
+[network]
+
+limits/tcp/connect_timeout_seconds=4
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

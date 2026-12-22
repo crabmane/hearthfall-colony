@@ -24,8 +24,15 @@ const HEMISPHERES: Array[String] = ["auto", "north", "south"]
 ## takes over until a new report arrives.
 const REPORT_MAX_AGE := 3600.0
 const REFRESH_SECONDS := 900.0
-const RETRY_SECONDS: Array[float] = [30.0, 120.0, 300.0]
-const REQUEST_TIMEOUT := 10.0
+## The wait after each failed lookup in a row. The quick first one is only for
+## when nothing answered at all, which is often over in a moment. A service that
+## did answer, but not with the weather, is given longer.
+const RETRY_SECONDS: Array[float] = [3.0, 30.0, 120.0, 300.0]
+## The time for a whole request. A service can have several addresses, and a dead
+## one is only given up on after limits/tcp/connect_timeout_seconds in the
+## project's network settings. This leaves time to try four.
+const REQUEST_TIMEOUT := 20.0
+const NO_INTERNET := "No internet right now."
 const MAX_BODY_BYTES := 1048576
 const MAX_CITY_LENGTH := 80
 ## Wind from this speed (km/h) counts as a storm, whatever the sky looks like.
@@ -377,7 +384,7 @@ func _request(step: String, url: String) -> void:
 	_step = step
 	if _http.request(url, PackedStringArray(["Accept: application/json"])) != OK:
 		_step = ""
-		_finish(false, "No internet right now.")
+		_finish(false, NO_INTERNET)
 
 func _on_request_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	var step := _step
@@ -459,7 +466,7 @@ func _finish(got_report: bool, problem: String, retry: bool = true) -> void:
 		_failures = 0
 		_timer.start(REFRESH_SECONDS)
 	elif retry:
-		_failures += 1
+		_failures = maxi(_failures, 0 if problem == NO_INTERNET else 1) + 1
 		_timer.start(RETRY_SECONDS[mini(_failures, RETRY_SECONDS.size()) - 1])
 	changed.emit()
 	refresh_finished.emit(got_report)
@@ -540,7 +547,7 @@ func _timer_running() -> bool:
 
 func _trouble(result: int, code: int) -> String:
 	if result != HTTPRequest.RESULT_SUCCESS:
-		return "No internet right now."
+		return NO_INTERNET
 	if code == 429:
 		return "The weather service is busy. Trying again shortly."
 	return "The weather service did not answer properly."

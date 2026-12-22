@@ -661,9 +661,10 @@ func _check_offline() -> bool:
 	_same(world.status_text(), NO_INTERNET + " " + RealWorldScript.OWN_WEATHER_NOTE, "and that the colony keeps its own weather meanwhile")
 	var sky := world.sky_snapshot()
 	_check(sky.get("real") == true and sky.get("hour") == 20 and not sky.has("weather"), "the sky still follows the clock with no internet")
-	# Each failure in a row waits longer before the next try, up to five minutes.
-	_check(_due_in(world, 30.0), "the first retry comes after half a minute")
-	for wait: float in [120.0, 300.0, 300.0]:
+	# Nothing answered, which is often over in a moment, so the first retry is
+	# quick. Each failure in a row then waits longer, up to five minutes.
+	_check(_due_in(world, 3.0), "the first retry comes after three seconds")
+	for wait: float in [30.0, 120.0, 300.0, 300.0]:
 		await _lookup(world, "another lookup with no internet")
 		_check(_finished == [false] and _due_in(world, wait), "after another failure the next retry comes after %d seconds" % int(wait))
 
@@ -679,13 +680,29 @@ func _check_offline() -> bool:
 	_point_at(world, _dead_address)
 	_now = fetched + 600.0
 	await _lookup(world, "a lookup after the internet goes again")
-	_check(_finished == [false] and _due_in(world, 30.0), "a failure after a success starts the waits from half a minute again")
+	_check(_finished == [false] and _due_in(world, 3.0), "a failure after a success starts the waits from three seconds again")
 	_same(world.status_text(), "Austin, Texas, US: 3°C, snow. Updated 10 min ago.", "a report ten minutes old goes on being used when a lookup fails")
 	_check(world.sky_snapshot().get("weather") == "snow", "and the colony is still shown its weather")
 	_now = fetched + 3700.0
 	_same(world.status_text(), NO_INTERNET + " " + RealWorldScript.OWN_WEATHER_NOTE, "once that report is over an hour old the player is told there is no internet")
 	_now = fetched
 	world.free()
+
+	# A hiccup is over by the time of the quick second try, which nobody asks for.
+	var hiccup := _new_world("hiccup")
+	_point_at(hiccup, _dead_address)
+	hiccup.set_mode("weather")
+	await _settle(hiccup, "a lookup during a hiccup")
+	_point_at(hiccup, _server.address())
+	_begin()
+	await _wait_until(func() -> bool: return not _finished.is_empty())
+	_check(_finished == [true] and hiccup.report.get("weather") == "snow", "after a hiccup the game asks again by itself and gets the weather")
+	hiccup.free()
+
+	# A dead address has to be given up on while there is still time for the
+	# others. The address service has four.
+	var each := float(ProjectSettings.get_setting("network/limits/tcp/connect_timeout_seconds"))
+	_check(4.0 * each < RealWorldScript.REQUEST_TIMEOUT, "one request has time to try four addresses")
 	return true
 
 func _check_report_age() -> bool:
@@ -850,7 +867,7 @@ func _picking(town: String, typed: String, wanted: String) -> String:
 ## True when the next lookup is due about this many seconds from now.
 func _due_in(world: RealWorldScript, seconds: float) -> bool:
 	var left := world.next_refresh_seconds()
-	return left <= seconds and left > seconds - 5.0
+	return left > 0.0 and left <= seconds and left > seconds - 5.0
 
 ## Starts a new count of what the pretend service is asked and how lookups end.
 func _begin() -> void:
