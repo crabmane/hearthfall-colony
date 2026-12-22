@@ -71,7 +71,7 @@ func _run() -> void:
 		_check_orders_first, _check_needs_first, _check_switched_off_work, _check_bad_answers,
 		_check_stale_plans, _check_one_break_at_a_time, _check_question, _check_classes, _check_when_it_asks,
 		_check_talk_with_someone_free, _check_talk_with_someone_busy, _check_talk_that_fails,
-		_check_memories, _check_plan_to_memory_and_log, _check_save_and_load, _check_clean_line, _check_dreamers_survive,
+		_check_memories, _check_fights_are_remembered, _check_plan_to_memory_and_log, _check_save_and_load, _check_clean_line, _check_dreamers_survive,
 	]
 	for part in parts:
 		part.call()
@@ -593,6 +593,33 @@ func _check_memories() -> void:
 	sim.buildings[0]["key"] = "standing_stones"
 	sim.minds.finished(c, {"type": "build", "building_id": int(sim.buildings[0]["id"])})
 	_same(str(sim.minds.mind_of(c)["memories"][-1]["text"]), "helped build the standing stones", "every building's name fits the sentence")
+	_finished += 1
+
+
+## Whoever deals the last blow remembers it, with a weapon or with magic, and
+## nobody takes a raider for an animal.
+func _check_fights_are_remembered() -> void:
+	var sim := _colony(FakeMind.new())
+	var c: Dictionary = sim.colonists[0]
+	sim.animals.clear()
+	sim._spawn_animal("owl", sim.colonist_tile(c))
+	HFRealmShore.spawn_raider(sim, {"id": 1, "place": "Stonewick"}, sim.colonist_tile(c))
+	_same(sim.animals.size(), 2, "an owl and a raider came close")
+	for foe: Dictionary in sim.animals.duplicate():
+		sim._add_job("hunt", {"animal_id": int(foe["id"])})
+		foe["hp"] = 1.0
+		sim._attack_animal(c, sim.jobs[-1], foe)
+	var fights := (sim.minds.mind_of(c)["memories"] as Array).map(func(memory: Dictionary) -> String: return str(memory["text"]))
+	_check("brought down an owl" in fights, "the hunter remembers the catch: %s" % str(fights))
+	_check("fought off a raider" in fights, "a raider is not an animal: %s" % str(fights))
+	var mage: Dictionary = sim.colonists[1]
+	HFRealmShore.spawn_raider(sim, {"id": 1, "place": "Stonewick"}, sim.colonist_tile(mage))
+	sim.magic._burn_animal(mage, sim.animals[-1], 99.0)
+	sim.minds.cast(mage, "firebolt")
+	_same(sim.minds.memories(mage, 2), ["Hurled a bolt of fire", "Fought off a raider"] as Array[String], "a mage remembers it too")
+	sim.minds.finished(mage, {"type": "defend"})
+	sim._add_mood(mage, "We held the clearing", 10.0, 24.0)
+	_same(sim.minds.memories(mage, 2), ["Helped hold the clearing against raiders", "Helped defend the colony"] as Array[String], "a raid reads well")
 	_finished += 1
 
 

@@ -2424,6 +2424,7 @@ func _complete_hunt(c: Dictionary, job: Dictionary, animal_override: Dictionary 
 		_spawn_pile("meat", amount, tile_of(Vector2(animal["pos"])))
 		stats["hunts"] = int(stats.get("hunts", 0)) + 1
 		_log("%s brings down %s. The colony will eat well." % [str(c["first_name"]), str(animal.get("name", "game"))], "story")
+	minds.brought_down(c, animal)
 	_gain_skill(c, "combat", 1.4)
 	_apply_work_hazard(c, "hunt")
 	animals.erase(animal)

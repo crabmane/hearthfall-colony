@@ -90,6 +90,7 @@ const MOOD_MEMORIES := {
 	"Attacked by an animal": "was attacked by an animal",
 	"Attacked by raiders": "was attacked by raiders",
 	"Hurt in the raid": "got hurt in the raid",
+	"We held the clearing": "helped hold the clearing against raiders",
 	"A song by the fire": "heard a song by the fire",
 	"A sharp argument": "had a sharp argument",
 	"Touched by solace": "was comforted by a healer's magic",
@@ -99,7 +100,7 @@ const MOOD_MEMORIES := {
 
 ## How a spell they cast reads as a memory.
 const SPELL_MEMORIES := {
-	"firebolt": "hurled fire at an animal",
+	"firebolt": "hurled a bolt of fire",
 	"quench": "smothered a fire with magic",
 	"hearthglow": "warmed the others with magic",
 	"mend": "healed a wound with magic",
@@ -204,7 +205,15 @@ func finished(c: Dictionary, job: Dictionary) -> void:
 		"hunt":
 			remember(c, "went hunting")
 		"defend":
-			remember(c, "drove off a predator")
+			remember(c, "helped defend the colony")
+
+## They dealt the last blow to an animal or a raider.
+func brought_down(c: Dictionary, foe: Dictionary) -> void:
+	if bool(foe.get("raider", false)):
+		remember(c, "fought off a raider")
+		return
+	var kind := str(foe.get("name", "wild animal")).to_lower()
+	remember(c, "brought down %s %s" % ["an" if kind[0] in "aeiou" else "a", kind])
 
 func cast(c: Dictionary, spell_id: String) -> void:
 	remember(c, str(SPELL_MEMORIES.get(spell_id, "cast a spell")))
