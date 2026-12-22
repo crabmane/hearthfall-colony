@@ -30,6 +30,8 @@ var _scroll: ScrollContainer
 var _map: HFRealmMapView
 var _place_id: int = HFRealmMapView.HOME
 var _live: Array[Callable] = []
+# The goods from the stores that the open tab has rows for.
+var _listed: Array = []
 var _built_for: String = ""
 var _visit_id: int = -1
 var _give: Dictionary = {}
@@ -101,6 +103,7 @@ func show_tab(name: String) -> void:
 	tab = name
 	_say(" ")
 	_built_for = ""
+	_listed = []
 	refresh()
 
 # Rebuilds only when the world has changed, so buttons hold still under the mouse.
@@ -115,7 +118,23 @@ func refresh() -> void:
 		update.call()
 
 func _state() -> String:
-	return "%s:%d:%d:%d:%d:%d:%s" % [tab, realm.revision, _visit_id, _boat_id, _port_id, realm.berth_total(), _notes_shown]
+	# Goods that arrive need a row. One that runs out keeps its row until something
+	# else changes, so a good that comes and goes does not rebuild the list each time.
+	var goods := ",".join(_held().filter(func(id): return not id in _listed)) if tab in ["trade", "boats"] else ""
+	return "%s:%d:%d:%d:%d:%d:%s:%s" % [tab, realm.revision, _visit_id, _boat_id, _port_id, realm.berth_total(), _notes_shown, goods]
+
+func _held() -> Array:
+	return HFRealmDefs.VALUES.keys().filter(func(id): return sim.resource_qty(id) > 0)
+
+# The goods to list rows for, most wanted first. What has run out leaves the pile too.
+func _list_stores(wanted: Array, pile: Dictionary) -> Array:
+	_listed = _held()
+	for id in pile.keys():
+		if not id in _listed:
+			pile.erase(id)
+	var order := _listed.duplicate()
+	order.sort_custom(func(a, b): return int(a in wanted) > int(b in wanted))
+	return order
 
 func _rebuild() -> void:
 	var kept := _scroll.scroll_vertical if is_instance_valid(_scroll) and _built_for.begins_with(tab + ":") else 0
@@ -254,6 +273,8 @@ func _good_row(id: String, table: Dictionary, limit: Callable, note: Callable) -
 		var top := int(limit.call())
 		if int(table.get(id, 0)) > top:
 			table[id] = top
+			if top == 0:
+				table.erase(id)
 		var now := int(table.get(id, 0))
 		have.text = "of %d" % top
 		info.text = str(note.call())
@@ -484,9 +505,7 @@ func _build_trade(callers: Array) -> void:
 	var stores := _add_scroll(mine, Vector2(half - 22.0, 330))
 	stores.add_theme_constant_override("separation", 3)
 	var wanted: Array = HFRealmDefs.FACTION_KINDS[str(f["kind"])]["wants"]
-	var held: Array = HFRealmDefs.VALUES.keys().filter(func(id): return sim.resource_qty(id) > 0)
-	held.sort_custom(func(a, b): return int(a in wanted) > int(b in wanted))
-	for id in held:
+	for id in _list_stores(wanted, _give):
 		stores.add_child(_good_row(id, _give, func(): return sim.resource_qty(id),
 			func(): return "worth %.1f%s" % [realm.visit_price(v, id, false), ", wanted" if id in wanted else ""]))
 	var theirs := _box(columns, half, 372)
@@ -674,9 +693,7 @@ func _build_loading(pane: VBoxContainer, b: Dictionary, width: float) -> void:
 	pane.add_child(_heading("Load"))
 	var list := _add_scroll(pane, Vector2(width, 176))
 	list.add_theme_constant_override("separation", 3)
-	var held: Array = HFRealmDefs.VALUES.keys().filter(func(id): return sim.resource_qty(id) > 0)
-	held.sort_custom(func(a, c): return int(a in kind["wants"]) > int(c in kind["wants"]))
-	for id in held:
+	for id in _list_stores(kind["wants"], _cargo):
 		list.add_child(_good_row(id, _cargo, func(): return sim.resource_qty(id),
 			func(): return "sells for %.1f%s" % [realm.price(s, id, false), ", wanted" if id in kind["wants"] else ""]))
 	pane.add_child(_heading("Bring back"))

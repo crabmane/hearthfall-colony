@@ -27,9 +27,11 @@ func _run() -> void:
 	_check_diplomacy()
 	_check_raid(false)
 	_check_raid(true)
+	_check_cut_off(false)
+	_check_cut_off(true)
 	_check_factions_act()
 	_check_saves()
-	_check(_finished == 9, "every check ran to its end")
+	_check(_finished == 11, "every check ran to its end")
 	if _failures == 0:
 		print("REALM_OK")
 	quit(1 if _failures > 0 else 0)
@@ -225,6 +227,35 @@ func _check_raid(by_water: bool) -> void:
 	_check(int(sim.stats.get("raiders", 0)) > 0 or HFRealmDefs.worth(sim.resources) < stock, "raiders are fought or get away with something")
 	_check(sim.colonists.size() >= 4, "a small raid does not wipe out the colony")
 	_check(float(bully["truce_until"]) > realm.day, "raiders rest after a raid")
+	sim.free()
+	_finished += 1
+
+# Raiders whose way back is gone leave by another edge. Shut in, they are gone once
+# the raid's time is up. Either way the raid ends, so the next one can come.
+func _check_cut_off(shut_in: bool) -> void:
+	var sim := _colony()
+	var realm := sim.realm
+	realm._start_raid(_first(sim, "hostile", "raiders"), {"water": false, "size": 1})
+	var raider: Dictionary = realm._raiders()[0]
+	var spot := sim._nearest_walkable(Vector2i(28, 20))
+	raider["pos"] = Vector2(spot) + Vector2(0.5, 0.5)
+	raider["fleeing"] = true
+	var around: Vector2i = spot if shut_in else realm.raid["exit"]
+	var reach := 1 if shut_in else 5
+	for y in range(around.y - reach, around.y + reach + 1):
+		for x in range(around.x - reach, around.x + reach + 1):
+			if sim._tile_in_bounds(Vector2i(x, y)) and Vector2i(x, y) != spot:
+				sim.tiles[y][x]["terrain"] = "water"
+	var left := 0.0
+	for step in range(4000):
+		if realm.raid.is_empty():
+			break
+		left = float(realm.raid["left"])
+		sim._update_animals(0.1, 0.6)
+		realm._update_raid(0.6)
+	_check(realm.raid.is_empty() and realm._raiders().is_empty(), "a raid ends with the raiders %s" % ("shut in" if shut_in else "cut off from their landing"))
+	_check(left <= 1.0 if shut_in else left > 300.0, "they %s" % ("wait for an opening first" if shut_in else "walk out another way"))
+	_check(int(sim.stats.get("raiders", 0)) == 0, "nobody had to bring them down")
 	sim.free()
 	_finished += 1
 

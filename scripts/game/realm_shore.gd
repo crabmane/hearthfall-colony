@@ -9,6 +9,8 @@ const RIVER_COLUMNS := [7, 8, 9]
 const RIVER_LENGTH := 5
 const BANK_COLUMNS := [5, 6, 10, 11]
 const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+# Where raiders come out of the trees, and where they can leave again.
+const GATES: Array[Vector2i] = [Vector2i(3, 20), Vector2i(20, 30), Vector2i(43, 24), Vector2i(43, 10), Vector2i(30, 2), Vector2i(30, 30)]
 
 # Opens the pond to the north edge of the map so boats can reach it. An older
 # save keeps its land if anything already stands in the way.
@@ -148,7 +150,7 @@ static func road_in(sim: ColonySim, slot: int) -> Array:
 
 # Raiders come ashore by the river, or out of whichever trees have a way through.
 static func raid_landing(sim: ColonySim, by_water: bool) -> Vector2i:
-	var gates: Array[Vector2i] = [Vector2i(3, 20), Vector2i(20, 30), Vector2i(43, 24), Vector2i(43, 10), Vector2i(30, 2), Vector2i(30, 30)]
+	var gates := GATES.duplicate()
 	if by_water:
 		gates.push_front(Vector2i(11, 2))
 	else:
@@ -161,6 +163,18 @@ static func raid_landing(sim: ColonySim, by_water: bool) -> Vector2i:
 		if gate.x >= 0 and not sim._find_path(gate, stores_tile(sim, Vector2(gate))).is_empty():
 			return gate
 	return Vector2i(-1, -1)
+
+# The path off the map for a raider: back to where they landed, or else to the first
+# other edge they can still walk to. Empty if they are shut in.
+static func way_out(sim: ColonySim, from: Vector2i, landing: Vector2i) -> Array:
+	for start in [landing] + GATES:
+		var gate := sim._nearest_walkable(start)
+		if gate.x < 0:
+			continue
+		var path := sim._find_path(from, gate)
+		if not path.is_empty():
+			return path
+	return []
 
 static func spawn_raider(sim: ColonySim, f: Dictionary, near: Vector2i) -> void:
 	var spot := sim._nearest_walkable(near)

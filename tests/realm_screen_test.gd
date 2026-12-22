@@ -36,9 +36,10 @@ func _run() -> void:
 	await _check_tabs()
 	await _check_world()
 	await _check_trading()
+	await _check_arrivals()
 	await _check_sailing()
 	await _check_demand()
-	_check(_finished == 5, "every check ran to its end")
+	_check(_finished == 6, "every check ran to its end")
 	if _failures == 0:
 		print("REALM_SCREEN_OK")
 	quit(1 if _failures > 0 else 0)
@@ -150,6 +151,48 @@ func _check_trading() -> void:
 	await _press("MAKE THE TRADE")
 	_check(int(_sim.resources.get(id, 0)) == had + 1, "the goods change hands")
 	_check(screen._give.is_empty() and screen._take.is_empty(), "the table is cleared after a trade")
+	_finished += 1
+
+func _row_for(id: String) -> bool:
+	return _hud.realm_screen.find_children("*", "Label", true, false).any(func(label):
+		return label.text == HFDefs.resource_name(id) and not label.is_queued_for_deletion())
+
+# Goods that reach the stores while a tab is open can be picked right away.
+func _check_arrivals() -> void:
+	var screen = _hud.realm_screen
+	var v: Dictionary = _sim.realm.visits[-1]
+	var late := ""
+	for id in HFRealmDefs.VALUES:
+		if not v["stock"].has(id) and id != "wood":
+			late = id
+	_sim.resources["wood"] = 60
+	for tab in ["trade", "boats"]:
+		_sim.resources[late] = 0
+		screen.show_tab(tab)
+		var pile: Dictionary = screen._give if tab == "trade" else screen._cargo
+		pile["wood"] = 7
+		screen.refresh()
+		_check(_row_for("wood") and not _row_for(late), "the %s tab lists what is in store" % tab)
+		_sim.resources[late] = 9
+		screen.refresh()
+		_check(_row_for(late), "the %s tab lists goods as they arrive" % tab)
+		_check(int(pile.get("wood", 0)) == 7, "and keeps what was already picked")
+		pile[late] = 4
+		var list = screen._scroll
+		_sim.resources[late] = 0
+		screen.refresh()
+		_check(screen._scroll == list, "the %s tab holds still when a good runs out" % tab)
+		_check(not pile.has(late), "and nothing that has run out stays picked")
+		_sim.resources[late] = 9
+		screen.refresh()
+		_check(screen._scroll == list, "nor does it jump when the good comes back")
+		pile[late] = 4
+		_sim.resources[late] = 0
+		_sim.realm.revision += 1
+		screen.refresh()
+		_check(not _row_for(late) and not pile.has(late), "a new list leaves out what is gone")
+		pile.clear()
+	await process_frame
 	_finished += 1
 
 func _check_sailing() -> void:

@@ -1119,14 +1119,27 @@ func _update_raid(game_minutes: float) -> void:
 # and run for the trees once they have something or have had enough.
 func drive_raider(r: Dictionary, sim_dt: float) -> void:
 	var here := Vector2(r["pos"])
-	if float(r["hp"]) < float(r["max_hp"]) * 0.3 or raid.is_empty() or float(raid["left"]) <= 0.0:
+	var late := raid.is_empty() or float(raid["left"]) <= 0.0
+	if late or float(r["hp"]) < float(r["max_hp"]) * 0.3:
 		r["fleeing"] = true
 	if bool(r["fleeing"]):
 		var exit: Vector2i = raid.get("exit", Vector2i(2, 16))
 		if here.distance_to(Vector2(exit) + Vector2(0.5, 0.5)) < 1.6:
 			_raider_escapes(r)
 			return
-		_walk_raider(r, exit)
+		if float(r["path_timer"]) <= 0.0:
+			r["path_timer"] = 1.0
+			r["path"] = HFRealmShore.way_out(sim, sim.tile_of(here), exit)
+			if r["path"].is_empty():
+				# Shut in. They wait for an opening, but never past the end of the
+				# raid, or no enemy could ever move against the colony again.
+				if late:
+					sim._log("%s finds a gap and slips away." % r["name"], "story")
+					_raider_escapes(r)
+					return
+			elif here.distance_to(Vector2(r["path"][-1]) + Vector2(0.5, 0.5)) < 1.6:
+				_raider_escapes(r)
+				return
 	else:
 		var foe := sim._nearest_colonist_to(here, 4.5)
 		if not foe.is_empty():
