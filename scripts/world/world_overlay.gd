@@ -88,6 +88,7 @@ func _draw_colonist(font: Font, c: Dictionary, near: bool) -> void:
 			draw_circle(mark + Vector2(0, -4), 3.0, HFUI.job_color(str(job.get("category", "haul"))))
 	if not icon.is_empty():
 		_text(font, mark, icon, 14, color)
+	_draw_agent_lamp(font, c, mark)
 	if int(c["id"]) != world.selected_colonist_id:
 		return
 	var plate := Rect2(mark.x - 66.0, mark.y - 40.0, 132.0, 22.0)
@@ -96,6 +97,26 @@ func _draw_colonist(font: Font, c: Dictionary, near: bool) -> void:
 	draw_string(font, plate.position + Vector2(0, 15), str(c["name"]), HORIZONTAL_ALIGNMENT_CENTER, plate.size.x, 11, TEXT)
 	var feet := Vector3(pos.x, 0.0, pos.y)
 	_bar(world.world_to_canvas(feet) + Vector2(0, 12), 58.0, 3.0, float(c.get("mood", 50.0)) / 100.0, HFUI.mood_color(float(c.get("mood", 50.0))))
+
+## Crew members carry a lamp: lit while a task of theirs is moving, red while
+## it waits on the owner. The name stays up so they are easy to find.
+func _draw_agent_lamp(font: Font, c: Dictionary, mark: Vector2) -> void:
+	if sim.crew == null:
+		return
+	var agent := sim.crew.agent_for_colonist(int(c["id"]))
+	if agent.is_empty():
+		return
+	var state := str(agent["state"])
+	var lamp := Color("#55604f")
+	if state == "approval":
+		lamp = Color("#e06955")
+	elif state in ["planning", "working", "tool"]:
+		lamp = AMBER
+	var at := mark + Vector2(0, -20)
+	draw_circle(at, 5.5, Color(0.04, 0.06, 0.05, 0.9))
+	draw_circle(at, 4.0, lamp)
+	if int(c["id"]) != world.selected_colonist_id:
+		_text(font, mark + Vector2(0, -28), str(agent["name"]), 10, TEXT)
 
 func _above_building(b: Dictionary, lift: float) -> Vector3:
 	var center := sim.building_center(b)

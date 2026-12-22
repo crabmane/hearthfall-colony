@@ -64,6 +64,8 @@ var pending_crop_check: float = 0.0
 var pending_spoil_check: float = 0.0
 var pending_regrow_check: float = 0.0
 var game_elapsed_seconds: float = 0.0
+## The Liminal OS crew: three colonists who are also agents with tasks.
+var crew: LiminalCrew
 
 # -----------------------------------------------------------------------------
 # Lifecycle
@@ -117,6 +119,8 @@ func new_colony(seed_value: int = 0) -> void:
 	_generate_world()
 	_setup_starting_colony()
 	_setup_relationships()
+	crew = LiminalCrew.new()
+	crew.found(self)
 	_spawn_initial_wildlife()
 	_ensure_objectives()
 	_choose_weather(true)
@@ -136,6 +140,8 @@ func _process(delta: float) -> void:
 	_sync_calendar()
 	_update_environment(game_minutes)
 	_update_colonists(scaled_delta, game_minutes)
+	if crew != null:
+		crew.tick(self, game_minutes)
 	_update_animals(scaled_delta, game_minutes)
 	job_scan_timer -= scaled_delta
 	if job_scan_timer <= 0.0:
@@ -885,7 +891,7 @@ func _update_colonist(c: Dictionary, sim_dt: float, game_minutes: float) -> void
 			_tick_work(c, sim_dt)
 		"sleeping":
 			_tick_sleep(c, game_minutes)
-		"eating", "washing", "warming", "resting", "socializing":
+		"eating", "washing", "warming", "resting", "socializing", "agent_work":
 			_tick_action(c, game_minutes)
 		_:
 			c["idle_timer"] = maxf(0.0, float(c.get("idle_timer", 0.0)) - sim_dt)
@@ -1145,6 +1151,8 @@ func _choose_action(c: Dictionary) -> void:
 	if float(needs["hygiene"]) < 22.0:
 		if _start_wash(c):
 			return
+	if crew != null and crew.wants_desk(int(c["id"])) and _start_agent_work(c):
+		return
 	if _pick_job(c):
 		return
 	_idle_behavior(c)
@@ -1356,6 +1364,35 @@ func _start_rest(c: Dictionary) -> bool:
 	c["action_text"] = "Looking for a place to rest"
 	return true
 
+## A crew member with a task walks to the hearth, the colony's desk, and works
+## there in short shifts so hunger, sleep and cold still come first.
+func _start_agent_work(c: Dictionary) -> bool:
+	var goal := colonist_tile(c)
+	var desk := built_buildings_of_type("campfire")
+	if not desk.is_empty():
+		var beside := _best_adjacent_tile(desk[0], Vector2(c["pos"]))
+		if beside.x >= 0:
+			goal = beside
+	if colonist_tile(c) == goal:
+		_sit_at_desk(c)
+		return true
+	var path := _find_path(colonist_tile(c), goal)
+	if path.is_empty():
+		_sit_at_desk(c)
+		return true
+	c["action_data"] = {"type": "agent_work"}
+	c["path"] = path
+	c["path_goal"] = goal
+	c["state"] = "moving"
+	c["action_text"] = "Heading to the desk"
+	return true
+
+func _sit_at_desk(c: Dictionary) -> void:
+	c["state"] = "agent_work"
+	c["action_data"] = {"type": "agent_work"}
+	c["action_timer"] = LiminalCrew.DESK_SHIFT_MINUTES
+	c["action_text"] = crew.desk_text(int(c["id"])) if crew != null else "At the desk"
+
 func _idle_behavior(c: Dictionary) -> void:
 	c["social_cooldown"] = maxf(0.0, float(c.get("social_cooldown", 0.0)) - 1.0)
 	if not is_night() and float(c.get("social_cooldown", 0.0)) <= 0.0 and rng.randf() < 0.32:
@@ -1482,6 +1519,8 @@ func _on_arrive(c: Dictionary) -> void:
 			c["state"] = "resting"
 			c["action_timer"] = 90.0
 			c["action_text"] = "Resting and recovering"
+		"agent_work":
+			_sit_at_desk(c)
 		"sleep":
 			var bed_id := int(data.get("bed_id", -1))
 			var bed := get_building(bed_id)
@@ -3426,6 +3465,7 @@ func _save_data() -> Dictionary:
 		"tiles": tile_data,
 		"buildings": building_data,
 		"colonists": colonist_data,
+		"crew": crew.to_dict() if crew != null else {},
 		"jobs": job_data,
 		"animals": animal_data,
 		"piles": pile_data,
@@ -3577,6 +3617,9 @@ func _load_data(data: Dictionary) -> bool:
 	for job in jobs:
 		if int(job.get("worker_id", -1)) != -1 and colonist_by_id(int(job["worker_id"])).is_empty():
 			job["worker_id"] = -1
+	crew = LiminalCrew.new()
+	if not crew.from_dict(data.get("crew", {})):
+		crew.found(self)
 	_recompute_all_moods()
 	_scan_jobs()
 	changed.emit()

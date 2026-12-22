@@ -104,6 +104,10 @@ var cloud_message: String = ""
 var _cloud_return_to_pause: bool = false
 var advisor_overlay: Control
 var advisor_body: VBoxContainer
+var crew_overlay: Control
+var crew_body: VBoxContainer
+var _crew_revision: int = -1
+var _crew_live: Array = []
 
 func _ready() -> void:
 	theme = HFUI.make_theme()
@@ -130,6 +134,8 @@ func _process(delta: float) -> void:
 			_refresh_game()
 	if hover_bar != null:
 		_update_hover_bar()
+	if crew_overlay != null and crew_overlay.visible:
+		_refresh_crew()
 
 # -----------------------------------------------------------------------------
 # Public interface
@@ -248,6 +254,9 @@ func handle_escape() -> bool:
 		return true
 	if advisor_overlay.visible:
 		_close_advisor()
+		return true
+	if crew_overlay.visible:
+		_close_crew()
 		return true
 	if help_overlay.visible:
 		_close_help()
@@ -488,6 +497,7 @@ func _build_left_rail() -> void:
 		["orders", "axe", "ORDERS"],
 		["people", "colonist_00", "PEOPLE"],
 		["work", "tools", "WORK"],
+		["crew", "colonist_01", "CREW"],
 		["advisor", "seeds", "ADVISOR"],
 		["log", "cloth", "LOG"],
 		["help", "seeds", "HELP"],
@@ -1076,6 +1086,10 @@ func _build_colonist_detail() -> void:
 	var age := HFUI.label("Age %d · %s" % [int(c["age"]), _trait_names(c)], 10, HFUI.MUTED)
 	age.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	identity_text.add_child(age)
+	if sim.crew != null:
+		var agent := sim.crew.agent_for_colonist(int(c["id"]))
+		if not agent.is_empty():
+			identity_text.add_child(HFUI.label("Liminal agent · %s" % str(agent["profession"]), 10, HFUI.BLUE))
 	inspector_refs["identity_status"] = status
 	# Mood
 	var mood_section := _inspector_section("Mood")
@@ -1538,6 +1552,7 @@ func _build_overlays() -> void:
 	_build_pause_overlay()
 	_build_cloud_overlay()
 	_build_advisor_overlay()
+	_build_crew_overlay()
 	_build_confirm_overlay()
 	_build_game_over_overlay()
 
@@ -2275,6 +2290,182 @@ func _rebuild_advisor() -> void:
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	advisor_body.add_child(footer)
 
+# -----------------------------------------------------------------------------
+# Liminal crew: agents, their tasks and the approvals they wait on
+# -----------------------------------------------------------------------------
+
+const CREW_STATE_COLORS := {
+	"idle": "#748372", "planning": "#7fa9b8", "working": "#efb35a", "tool": "#efb35a",
+	"approval": "#e06955", "offline": "#4a5348",
+}
+
+func _build_crew_overlay() -> void:
+	var shell := _make_overlay(760, 590, 0.78)
+	crew_overlay = shell["root"]
+	crew_body = shell["body"]
+	crew_overlay.visible = false
+
+func _open_crew() -> void:
+	_close_panels(false)
+	_rebuild_crew()
+	crew_overlay.visible = true
+	crew_overlay.move_to_front()
+	_set_rail_active("crew")
+
+func _close_crew() -> void:
+	crew_overlay.visible = false
+	_set_rail_active("")
+
+func _refresh_crew() -> void:
+	if sim == null or sim.crew == null:
+		return
+	if sim.crew.revision != _crew_revision:
+		_rebuild_crew()
+		return
+	for live in _crew_live:
+		var task: Dictionary = live["task"]
+		var bar: ProgressBar = live["bar"]
+		if is_instance_valid(bar):
+			bar.value = float(task["progress"])
+		var where: Label = live["where"]
+		if is_instance_valid(where):
+			where.text = _crew_where_text(live["agent"], task)
+
+func _crew_where_text(agent: Dictionary, task: Dictionary) -> String:
+	var c := sim.colonist_by_id(int(agent["colonist_id"]))
+	if c.is_empty():
+		return ""
+	if str(task["status"]) == "approval":
+		return "Stopped until you answer the approval above."
+	if str(c.get("state", "")) == "agent_work":
+		return "At the hearth desk, %d%% done." % int(100.0 * float(task["progress"]) / maxf(1.0, float(task["minutes"])))
+	return "Away from the desk: %s. Work resumes when they are back." % sim.colonist_status_text(c).to_lower()
+
+func _rebuild_crew() -> void:
+	if crew_body == null:
+		return
+	for child in crew_body.get_children():
+		child.queue_free()
+	_crew_live.clear()
+	var header := HBoxContainer.new()
+	crew_body.add_child(header)
+	var title := HFUI.eyebrow("Liminal crew", HFUI.AMBER)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close := HFUI.button("CLOSE", 64, 11)
+	close.custom_minimum_size = Vector2(64, 25)
+	close.pressed.connect(_close_crew)
+	header.add_child(close)
+	var intro := HFUI.label("Three colonists are also Liminal OS agents. Give one a task and they walk to the hearth to work on it. A task that writes a file stops and waits for your approval.", 11, HFUI.MUTED)
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	crew_body.add_child(intro)
+	if sim == null or sim.crew == null:
+		crew_body.add_child(HFUI.label("Start a colony to meet the crew.", 13, HFUI.PARCHMENT))
+		return
+	var crew: LiminalCrew = sim.crew
+	_crew_revision = crew.revision
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	crew_body.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 6)
+	scroll.add_child(list)
+	for approval in crew.waiting_approvals():
+		var card := HFUI.panel(Color("#2b1f1a"), HFUI.RED, 8.0, 2)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		card.add_child(row)
+		var copy := VBoxContainer.new()
+		copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(copy)
+		copy.add_child(HFUI.eyebrow("APPROVAL NEEDED", HFUI.RED))
+		copy.add_child(HFUI.medium_label(str(approval["summary"]), 13, HFUI.PARCHMENT))
+		copy.add_child(HFUI.label("Tool: %s. Nothing is written unless you approve." % str(approval["tool"]), 10, HFUI.MUTED))
+		var approve := HFUI.primary_button("APPROVE", 92)
+		approve.pressed.connect(_on_crew_decision.bind(str(approval["id"]), "approve"))
+		row.add_child(approve)
+		var deny := HFUI.danger_button("DENY", 72)
+		deny.pressed.connect(_on_crew_decision.bind(str(approval["id"]), "deny"))
+		row.add_child(deny)
+		list.add_child(card)
+	for agent in crew.agents:
+		var card := HFUI.panel(Color("#17231c"), Color("#405441"), 8.0, 1)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+		var c := sim.colonist_by_id(int(agent["colonist_id"]))
+		var portrait := HFUI.texture_rect(HFAssets.tex("colonist_%02d" % int(c.get("sprite_index", 0))), Vector2(46, 46))
+		row.add_child(portrait)
+		var copy := VBoxContainer.new()
+		copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		copy.add_theme_constant_override("separation", 2)
+		row.add_child(copy)
+		var name_row := HBoxContainer.new()
+		name_row.add_theme_constant_override("separation", 8)
+		copy.add_child(name_row)
+		name_row.add_child(HFUI.medium_label("%s · %s" % [str(agent["name"]), str(agent["profession"])], 14, HFUI.PARCHMENT))
+		var state := str(agent["state"])
+		name_row.add_child(HFUI.medium_label(state.to_upper(), 10, Color(str(CREW_STATE_COLORS.get(state, "#a9b5a1")))))
+		var task := crew.open_task(str(agent["id"]))
+		if state == "offline":
+			copy.add_child(HFUI.label("Gone. Their tasks have stopped.", 11, HFUI.MUTED))
+		elif task.is_empty():
+			copy.add_child(HFUI.label("Free. Pick a task:", 11, HFUI.MUTED))
+			var buttons := HBoxContainer.new()
+			buttons.add_theme_constant_override("separation", 6)
+			copy.add_child(buttons)
+			for template in crew.task_templates(agent):
+				var text := str(template["title"]).to_upper()
+				if str(template.get("tool", "")) != "":
+					text += " ✎"
+				var give := HFUI.button(text, 0, 10)
+				give.custom_minimum_size = Vector2(0, 26)
+				give.tooltip_text = "Writes a file, so it will ask for approval." if str(template.get("tool", "")) != "" else "Read-only. Runs without asking."
+				give.pressed.connect(_on_crew_task.bind(str(agent["id"]), str(template["key"])))
+				buttons.add_child(give)
+		else:
+			copy.add_child(HFUI.label("%s · %s" % [str(task["title"]), str(task["status"])], 12, HFUI.AMBER))
+			var bar := HFUI.bar(float(task["progress"]), float(task["minutes"]), HFUI.AMBER, 0.0, 7.0)
+			bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			copy.add_child(bar)
+			var where := HFUI.label(_crew_where_text(agent, task), 10, HFUI.MUTED)
+			copy.add_child(where)
+			_crew_live.append({"agent": agent, "task": task, "bar": bar, "where": where})
+		if not c.is_empty():
+			var find := HFUI.button("FIND", 54, 10)
+			find.custom_minimum_size = Vector2(54, 26)
+			find.pressed.connect(_on_crew_find.bind(int(agent["colonist_id"])))
+			row.add_child(find)
+		list.add_child(card)
+	var recent := crew.recent_tasks()
+	if not recent.is_empty():
+		list.add_child(HFUI.eyebrow("RECENT TASKS", HFUI.AMBER))
+		for task in recent:
+			var who := str(crew.agent_by_id(str(task["agent_id"])).get("name", "?"))
+			var line := "%s · %s · %s" % [who, str(task["title"]), str(task["status"])]
+			if str(task.get("reason", "")) != "":
+				line += " (%s)" % str(task["reason"])
+			list.add_child(HFUI.label(line, 11, HFUI.GREEN if str(task["status"]) == "done" else HFUI.MUTED))
+	var footer := HFUI.label("%s. The next step connects this panel to Liminal OS on your computer." % LiminalCrew.SOURCE_LABEL, 9, HFUI.SUBTLE)
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	crew_body.add_child(footer)
+
+func _on_crew_task(agent_id: String, key: String) -> void:
+	var error := sim.crew.give_task(agent_id, key)
+	if not error.is_empty():
+		toast(error, true)
+
+func _on_crew_decision(approval_id: String, decision: String) -> void:
+	var error := sim.crew.decide(sim, approval_id, decision)
+	if not error.is_empty():
+		toast(error, true)
+
+func _on_crew_find(colonist_id: int) -> void:
+	_close_crew()
+	show_colonist(colonist_id)
+
 func _advisor_recommendations() -> Array:
 	var result: Array = []
 	var alerts: Array = sim.active_alerts()
@@ -2466,7 +2657,7 @@ func _populate_game_over(summary: Dictionary) -> void:
 	buttons.add_child(title_button)
 
 func _close_all_overlays() -> void:
-	for overlay in [work_overlay, help_overlay, pause_overlay, confirm_overlay, game_over_overlay, cloud_overlay, advisor_overlay]:
+	for overlay in [work_overlay, help_overlay, pause_overlay, confirm_overlay, game_over_overlay, cloud_overlay, advisor_overlay, crew_overlay]:
 		if overlay != null:
 			overlay.visible = false
 	_help_return_to_pause = false
@@ -2516,6 +2707,11 @@ func _on_rail_pressed(name: String) -> void:
 				_close_advisor()
 			else:
 				_open_advisor()
+		"crew":
+			if crew_overlay.visible:
+				_close_crew()
+			else:
+				_open_crew()
 		"log":
 			var opening := not log_panel.visible
 			_close_panels(false)
