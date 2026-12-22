@@ -37,6 +37,8 @@ This plays a finished build on the machine it runs on. It opens the build as it 
 
 Add `--weather` to turn on the real weather too and see whether it arrives. That asks two services on the internet, so when they do not answer the check says so and still passes.
 
+Add `--minds` to turn the AI colonists on as well and wait until one of them thinks. Ollama has to be running. The game downloads the small model through it, about 1.3 GB, unless it is there already. When the model cannot be downloaded the check says so and still passes. GitHub does this on Windows and Linux, but not on its Macs, which are slow or scarce.
+
 On Linux it needs `wmctrl` and a window manager.
 
 ## The security warnings

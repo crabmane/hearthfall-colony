@@ -57,9 +57,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: Windows, runner: windows-2025, file: HearthfallColony-windows.zip }
-          - { system: Linux, runner: ubuntu-24.04, file: HearthfallColony-linux.tar.gz }
-          - { system: ARM Linux, runner: ubuntu-24.04-arm, file: HearthfallColony-linux-arm64.tar.gz }
+          - { system: Windows, runner: windows-2025, file: HearthfallColony-windows.zip,
+              ollama: ollama-windows-amd64.zip, sum: 200af8fb0c11526e1f35fff6302edd18908e571da77d30a228eeed49a73b0ec1 }
+          - { system: Linux, runner: ubuntu-24.04, file: HearthfallColony-linux.tar.gz,
+              ollama: ollama-linux-amd64.tar.zst, sum: 48dae470e2cf4a5d42d36dcf8a9364facef4bd277bf2a7a5e7518a9991d4ef99 }
+          - { system: ARM Linux, runner: ubuntu-24.04-arm, file: HearthfallColony-linux-arm64.tar.gz,
+              ollama: ollama-linux-arm64.tar.zst, sum: cdc2e8b70f6550fc42979eafc2dc1b8d1d2ed9343f430660696bb0a81027c373 }
           - { system: Apple silicon Mac, runner: macos-15, file: HearthfallColony-macos.zip }
           - { system: Intel Mac, runner: macos-15-intel, file: HearthfallColony-macos.zip }
     runs-on: ${{ matrix.runner }}
@@ -74,7 +77,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb openbox wmctrl libgl1 libgl1-mesa-dri libxcursor1 libxinerama1 libxrandr2 libxi6 libxkbcommon0
+          sudo apt-get install -y xvfb openbox wmctrl zstd libgl1 libgl1-mesa-dri libxcursor1 libxinerama1 libxrandr2 libxi6 libxkbcommon0
           Xvfb :9 -screen 0 1920x1080x24 &
           sleep 2
           DISPLAY=:9 openbox &
@@ -83,7 +86,22 @@ jobs:
       - name: Move the machine to India's time zone
         shell: bash
         run: if [ "$RUNNER_OS" = Windows ]; then tzutil //s "India Standard Time"; else echo "TZ=Asia/Kolkata" >> "$GITHUB_ENV"; fi
-      - run: node tools/desktop_check.mjs ${{ matrix.file }} pictures --weather
+      # The AI colonists think with it. Macs go without, because GitHub's are slow or scarce.
+      - name: Start Ollama
+        if: matrix.ollama
+        shell: bash
+        run: |
+          curl -fsSLO --retry 3 https://github.com/ollama/ollama/releases/download/v0.40.25/${{ matrix.ollama }}
+          echo "${{ matrix.sum }}  ${{ matrix.ollama }}" | sha256sum --check
+          mkdir -p ollama/bin pictures
+          # Without the parts for graphics cards, which these machines do not have.
+          if [ "$RUNNER_OS" = Windows ]; then
+            unzip -q ${{ matrix.ollama }} -x 'lib/ollama/*/*' -d ollama/bin
+          else
+            tar -xf ${{ matrix.ollama }} --exclude 'lib/ollama/*/*' -C ollama
+          fi
+          ollama/bin/ollama serve > pictures/ollama.log 2>&1 &
+      - run: node tools/desktop_check.mjs ${{ matrix.file }} pictures --weather ${{ matrix.ollama && '--minds' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

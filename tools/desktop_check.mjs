@@ -8,6 +8,8 @@
 // to a folder of their own, so nobody's colony is touched.
 //
 // --weather     also turn the real weather on, which asks two services on the internet
+// --minds       also turn the AI colonists on. Ollama has to be running, and it downloads
+//               the small model, about 1.3 GB, unless it has that already
 // --any-art     do not insist on the project's pictures and fonts being in the build
 // --with=wine   start the build through another program
 
@@ -23,7 +25,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const options = process.argv.slice(2).filter((word) => word.startsWith("--"));
 const [archive, outFolder] = process.argv.slice(2).filter((word) => !word.startsWith("--"));
 if (!archive || !outFolder) {
-  console.error("Usage: node tools/desktop_check.mjs <build> <output folder> [--weather] [--any-art] [--with=wine]");
+  console.error("Usage: node tools/desktop_check.mjs <build> <output folder> [--weather] [--minds] [--any-art] [--with=wine]");
   process.exit(2);
 }
 const helper = options.find((word) => word.startsWith("--with="))?.slice("--with=".length);
@@ -108,6 +110,11 @@ function checkLog(name) {
   if (errors.length > 0 && !options.includes("--any-art")) fail(`${name}.log has ${errors.length} errors, first: ${errors[0]}`);
 }
 
+/** For what is not the build's fault. It only tells. */
+function warn(message) {
+  console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}${message}`);
+}
+
 function readReport(name) {
   const report = JSON.parse(fs.readFileSync(path.join(out, `${name}.json`), "utf8"));
   if (report.failures.length > 0) fail(report.failures.join("\n"));
@@ -146,7 +153,12 @@ async function check() {
   }
 
   const askWeather = options.includes("--weather");
-  const first = start(program, log("first"), { DESKTOP_CHECK_OUT: out, DESKTOP_CHECK_WEATHER: askWeather ? "yes" : "no" });
+  const askMinds = options.includes("--minds");
+  const first = start(program, log("first"), {
+    DESKTOP_CHECK_OUT: out,
+    DESKTOP_CHECK_WEATHER: askWeather ? "yes" : "no",
+    DESKTOP_CHECK_MINDS: askMinds ? "yes" : "no",
+  });
   let running = true;
   first.ended.then(() => { running = false; });
   for (let waited = 0; running && waited < PATIENCE && !fs.existsSync(path.join(out, "first.json")); waited += 500) await pause(500);
@@ -154,12 +166,13 @@ async function check() {
     first.child.kill("SIGKILL");
     fail("the colony never started");
   }
-  const { clock, machine, weather } = readReport("first");
+  const { clock, machine, weather, minds } = readReport("first");
   console.log(JSON.stringify(machine, null, 2));
   checkClock(clock);
-  // A weather service that is down is not the build's fault, so this only tells.
   if (askWeather && weather.arrived) console.log(`The real weather arrived: ${weather.shown}.`);
-  else if (askWeather) console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}The real weather did not arrive: ${weather.problem} (${weather.answers.join("; ")})`);
+  else if (askWeather) warn(`The real weather did not arrive: ${weather.problem} (${weather.answers.join("; ")})`);
+  if (askMinds && minds.thought) console.log(`A colonist thought for ${minds.seconds.toFixed(1)} s. ${minds.thought}`);
+  else if (askMinds) warn(`The model for the AI colonists did not arrive: ${minds.problem}`);
   closeWindow(first.child.pid);
   await finish(first, "closing the window", 60_000);
   checkLog("first");
