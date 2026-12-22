@@ -95,8 +95,9 @@ jobs:
           echo "${{ matrix.sum }}  ${{ matrix.ollama }}" | sha256sum --check
           mkdir -p ollama/bin pictures
           # Without the parts for graphics cards, which these machines do not have.
+          # Windows has a tar of its own that reads zip files. Git brings another that does not.
           if [ "$RUNNER_OS" = Windows ]; then
-            unzip -q ${{ matrix.ollama }} -x 'lib/ollama/*/*' -d ollama/bin
+            /c/Windows/System32/tar.exe -xf ${{ matrix.ollama }} --exclude 'lib/ollama/*/*' -C ollama/bin
           else
             tar -xf ${{ matrix.ollama }} --exclude 'lib/ollama/*/*' -C ollama
           fi
