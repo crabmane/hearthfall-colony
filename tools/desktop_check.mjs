@@ -157,7 +157,7 @@ async function check() {
   checkClock(clock);
   // A weather service that is down is not the build's fault, so this only tells.
   if (askWeather && weather.arrived) console.log(`The real weather arrived: ${weather.shown}.`);
-  else if (askWeather) console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}The real weather did not arrive: ${weather.problem}`);
+  else if (askWeather) console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}The real weather did not arrive: ${weather.problem} (${weather.answers.join("; ")})`);
   closeWindow(first.child.pid);
   await finish(first, "closing the window", 60_000);
   checkLog("first");

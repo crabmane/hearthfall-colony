@@ -9,6 +9,7 @@ const PATIENCE_SECONDS := 150.0
 
 var _out := OS.get_environment("DESKTOP_CHECK_OUT")
 var _failures: Array[String] = []
+var _answers: Array[String] = []
 var _main: Node
 var _hud: Node
 @onready var _sky: Node = get_node("/root/RealWorld")
@@ -32,6 +33,7 @@ func _play_first() -> void:
 	_main.sim.set_speed(4)
 	if OS.get_environment("DESKTOP_CHECK_WEATHER") == "yes":
 		await _until(func(): return _button(_hud, "USE REAL WEATHER") != null, "the game offers the real weather")
+		_note_answers()
 		_press(_hud, "USE REAL WEATHER")
 		await _until(func(): return not _sky.busy, "the weather lookup ends")
 	var start := _clock()
@@ -41,7 +43,7 @@ func _play_first() -> void:
 	# The window is closed from outside next, so the saving is the game's own.
 	_report("first", {
 		"clock": _hud.clock_label.text,
-		"weather": {"arrived": _sky.has_live_weather(), "shown": _hud.weather_label.text, "problem": _sky.last_error},
+		"weather": {"arrived": _sky.has_live_weather(), "shown": _hud.weather_label.text, "problem": _sky.last_error, "answers": _answers},
 		"colony": _colony(),
 		"machine": _machine(),
 	})
@@ -88,6 +90,12 @@ func _until(done: Callable, what: String) -> void:
 			_failures.append(what)
 			return
 		await get_tree().process_frame
+
+## How each question to the weather services ends, in Godot's own numbers.
+func _note_answers() -> void:
+	var start := Time.get_ticks_msec()
+	_sky._http.request_completed.connect(func(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+		_answers.append("result %d, code %d, after %.1f s" % [result, code, (Time.get_ticks_msec() - start) / 1000.0]))
 
 ## Every picture and font the project lists has to be in the build and load.
 func _check_art() -> void:
