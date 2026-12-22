@@ -246,16 +246,40 @@ func _check_work_plan_lasts() -> void:
 		_make_content(c)
 		_check(_plan(sim, c, label), "%s is on offer" % label)
 		sim._choose_action(c)
-		_same("gather %s" % HFDefs.resource_name(str(_job_of(sim, c)["resource"])).to_lower(), label, "they gather what they chose")
+		_same(_gathering(sim, c), label, "they gather what they chose")
 		_job_of(sim, c)["worker_id"] = -1
+
+	var chosen: String = gathering[-1]
 	var mind := sim.minds.mind_of(c)
-	for turn in range(1, ColonyMinds.PLAN_JOBS):
-		_check(not mind["plan"].is_empty(), "a work plan covers more than one job")
+	mind["thought"] = ""
+	for turn in range(5):
 		_make_content(c)
 		sim._choose_action(c)
+		_same(_gathering(sim, c), chosen, "they keep at the work they chose")
 		_job_of(sim, c)["worker_id"] = -1
-	_check(mind["plan"].is_empty(), "a work plan runs out")
+	_same(mind["thought"], "", "they do not explain every job of it")
+
+	_make_content(c)
+	_check(_plan(sim, c, "take a walk"), "a walk is on offer")
+	sim._choose_action(c)
+	_same(str(c["action_text"]), "Taking a walk", "a new idea comes first")
+	_make_content(c)
+	sim._choose_action(c)
+	_same(_gathering(sim, c), chosen, "after a break it is back to the work they chose")
+	_job_of(sim, c)["worker_id"] = -1
+
+	c["priorities"]["gather"] = 0
+	_check(not sim.minds.choose(c), "work the player has switched off is left alone")
+	c["priorities"]["gather"] = 2
+	_check(sim.minds.choose(c), "switched on again, they pick it up")
+	_job_of(sim, c)["worker_id"] = -1
+	sim.time_min += ColonyMinds.WORK_KEEPS
+	_check(not sim.minds.choose(c), "a day later that choice is forgotten")
 	_finished += 1
+
+
+func _gathering(sim: ColonySim, c: Dictionary) -> String:
+	return "gather %s" % HFDefs.resource_name(str(_job_of(sim, c).get("resource", ""))).to_lower()
 
 
 func _check_orders_first() -> void:
@@ -419,6 +443,14 @@ func _check_when_it_asks() -> void:
 	_check(fake.questions.size() > sim.colonists.size(), "everyone gets a turn")
 	for c in sim.colonists:
 		_check(float(sim.minds.mind_of(c)["asked_at"]) > 0.0, "%s was asked" % str(c["name"]))
+
+	for c in sim.colonists:
+		_make_content(c)
+		_check(_plan(sim, c, _labels(sim, c)[0]), "%s has something in mind" % str(c["name"]))
+	_check(sim.minds._next_to_think().is_empty(), "the model rests while everyone still has a plan to carry out")
+	sim._choose_action(sim.colonists[2])
+	_same(int(sim.minds._next_to_think().get("id", -1)), int(sim.colonists[2]["id"]), "who has started on theirs is next")
+
 	for c in sim.colonists:
 		c["state"] = "sleeping"
 		c["action_timer"] = 9999.0

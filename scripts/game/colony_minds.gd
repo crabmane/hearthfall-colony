@@ -21,11 +21,10 @@ const HIGH := 3
 
 ## In minutes of colony time.
 const PLAN_KEEPS := 480.0
+const WORK_KEEPS := 1440.0
 const THOUGHT_KEEPS := 180.0
 const TALK_GAP := 240.0
 const WALK_GAP := 180.0
-## Until a newer thought arrives, a work plan is good for this many jobs.
-const PLAN_JOBS := 3
 
 const TALK_REACH := 2.6
 const TALK_RANGE := 26.0
@@ -128,7 +127,9 @@ func mind_of(c: Dictionary) -> Dictionary:
 		"quirk": _unshared(QUIRKS, "quirk", hash(who)),
 		"wish": _unshared(WISHES, "wish", hash(who + " wish")),
 		"memories": [],
+		# What the model just chose for them, and the work they have settled on.
 		"plan": {},
+		"work": {},
 		"thought": "",
 		"thought_at": -100000.0,
 		"thought_logged": true,
@@ -233,14 +234,14 @@ func _next_to_think() -> Dictionary:
 		if str(c["state"]) == "sleeping" or bool(c.get("dead", false)) or bool(c.get("waiting_for_care", false)):
 			continue
 		var mind := mind_of(c)
-		if _plan_is_current(mind) and int(mind["plan"].get("used", 0)) == 0:
+		if _is_current(mind["plan"], PLAN_KEEPS):
 			continue
 		if best.is_empty() or float(mind["asked_at"]) < float(best["mind"]["asked_at"]):
 			best = c
 	return best
 
-func _plan_is_current(mind: Dictionary) -> bool:
-	return not mind["plan"].is_empty() and _sim.time_min - float(mind["plan"].get("made_at", 0.0)) < PLAN_KEEPS
+func _is_current(plan: Dictionary, keeps: float) -> bool:
+	return not plan.is_empty() and _sim.time_min - float(plan.get("made_at", 0.0)) < keeps
 
 ## `answer` is {"move": label, "why": reason}, or empty when the model failed.
 func _on_answer(answer: Dictionary, colony: int, colonist_id: int, moves: Array[Dictionary]) -> void:
@@ -259,7 +260,6 @@ func _on_answer(answer: Dictionary, colony: int, colonist_id: int, moves: Array[
 		var plan := move.duplicate()
 		plan["why"] = clean_line(str(answer.get("why", "")), THOUGHT_LENGTH)
 		plan["made_at"] = _sim.time_min
-		plan["used"] = 0
 		mind_of(c)["plan"] = plan
 		return
 
@@ -475,17 +475,17 @@ func choose(c: Dictionary) -> bool:
 		mind["relaxed"] = false
 		return true
 	var plan: Dictionary = mind["plan"]
-	if not _plan_is_current(mind) or not _carry_out(c, plan):
-		mind["plan"] = {}
-		mind["relaxed"] = false
-		return false
-	if int(plan["used"]) == 0:
+	mind["plan"] = {}
+	if _is_current(plan, PLAN_KEEPS) and _carry_out(c, plan):
 		_speak(c, mind, str(plan["why"]))
-	plan["used"] = int(plan["used"]) + 1
-	mind["relaxed"] = str(plan["kind"]) != "work"
-	if bool(mind["relaxed"]) or int(plan["used"]) >= PLAN_JOBS:
-		mind["plan"] = {}
-	return true
+		mind["relaxed"] = str(plan["kind"]) != "work"
+		if not bool(mind["relaxed"]):
+			mind["work"] = plan
+		return true
+	# Between two thoughts, and after a break, they go on with the work they
+	# chose last. A slow model needs a while to get round to everybody.
+	mind["relaxed"] = false
+	return _is_current(mind["work"], WORK_KEEPS) and _carry_out(c, mind["work"])
 
 func _carry_out(c: Dictionary, plan: Dictionary) -> bool:
 	match str(plan["kind"]):
