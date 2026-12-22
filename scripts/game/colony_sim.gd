@@ -2135,7 +2135,7 @@ func _tick_work(c: Dictionary, sim_dt: float) -> void:
 			_finish_job(c, job)
 			return
 		var water_bonus := 1.2 if _near_built("well", building_center(b), 8.0) else 0.0
-		var fighting := 2.4 + skill_value(c, "labor") * 0.35 + water_bonus
+		var fighting := (2.4 + skill_value(c, "labor") * 0.35 + water_bonus) * HFClasses.job_bonus(c, "fire")
 		b["burning"] = maxf(0.0, float(b["burning"]) - fighting * sim_dt)
 		c["action_text"] = "Fighting the fire"
 		if rng.randf() < 0.0018 * sim_dt * 60.0:

@@ -171,7 +171,7 @@ func _walk_closer(c: Dictionary, cast: Dictionary, goal: Vector2, sim_dt: float)
 	cast["repath"] = float(cast.get("repath", 0.0)) - sim_dt
 	if float(cast["repath"]) <= 0.0 or c["path"].is_empty():
 		cast["repath"] = REPATH_SECONDS
-		var spot := _sim._nearest_walkable(Vector2i(floori(goal.x), floori(goal.y)))
+		var spot := _casting_spot(_sim.colonist_tile(c), goal, float(HFClasses.spell(str(cast["spell"]))["range"]))
 		var path := _sim._find_path(_sim.colonist_tile(c), spot) if spot.x >= 0 else []
 		if not path.is_empty():
 			c["path"] = path
@@ -180,6 +180,24 @@ func _walk_closer(c: Dictionary, cast: Dictionary, goal: Vector2, sim_dt: float)
 		cancel_cast(c)
 		return
 	_sim._advance_path(c, sim_dt)
+
+## The closest tile to walk to that has the goal in range, or (-1, -1). The goal
+## itself may be out of reach, over water or behind a wall: only range matters.
+func _casting_spot(from: Vector2i, goal: Vector2, reach: float) -> Vector2i:
+	var queue: Array[Vector2i] = [from]
+	var seen := {from: true}
+	var next := 0
+	while next < queue.size():
+		var tile := queue[next]
+		next += 1
+		if (Vector2(tile) + Vector2(0.5, 0.5)).distance_to(goal) <= reach:
+			return tile
+		for dir: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var neighbor := tile + dir
+			if not seen.has(neighbor) and _sim.is_walkable(neighbor):
+				seen[neighbor] = true
+				queue.append(neighbor)
+	return Vector2i(-1, -1)
 
 func cancel_cast(c: Dictionary) -> void:
 	var cast: Dictionary = c.get("cast", {})

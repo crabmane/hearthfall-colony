@@ -94,6 +94,14 @@ func _farm(sim: ColonySim) -> Dictionary:
 	plot["growth"] = 20.0
 	return plot
 
+## Puts two tiles of water all around one tile.
+func _flood_around(sim: ColonySim, center: Vector2i) -> void:
+	for y in range(center.y - 2, center.y + 3):
+		for x in range(center.x - 2, center.x + 3):
+			var tile := sim.tile_at(Vector2i(x, y))
+			if not tile.is_empty() and Vector2i(x, y) != center:
+				tile["terrain"] = "water"
+
 # --- Classes -----------------------------------------------------------------
 
 func _test_founders() -> void:
@@ -184,6 +192,17 @@ func _test_class_bonuses() -> void:
 	rabbit["hp"] = 0.1
 	sim._attack_animal(ranger, {"id": 9003, "type": "hunt", "animal_id": int(rabbit["id"])}, rabbit)
 	_check(HFClasses.total_xp(ranger) > knew, "a kill teaches a ranger")
+
+	var shed := _farm(sim)
+	var doused := {}
+	for class_id in ["warrior", "artisan"]:
+		var c: Dictionary = sim.colonists[1]
+		c["class"] = class_id
+		shed["burning"] = 80.0
+		c["job_id"] = sim._add_job("firefight", {"building_id": int(shed["id"]), "priority": 5})
+		sim._tick_work(c, 1.0)
+		doused[class_id] = 80.0 - float(shed["burning"])
+	_check(float(doused["artisan"]) > 0.0 and float(doused["warrior"]) > float(doused["artisan"]) * 1.05, "a warrior puts out fires faster")
 	_signed_off += 1
 
 func _test_retraining() -> void:
@@ -317,6 +336,26 @@ func _test_walking_to_cast() -> void:
 	for i in 400:
 		sim._update_colonist(healer, STEP, 0.0)
 	_check(float(mage["health"]) > 70.0, "and casts it as the colony runs")
+
+	# An animal on an island cannot be walked up to, but a spell crosses water.
+	sim = _colony()
+	mage = _of_class(sim, "mage")
+	var island := sim._nearest_walkable(sim.colonist_tile(mage) + Vector2i(13, 0))
+	_flood_around(sim, island)
+	var stranded := sim._spawn_animal("deer_doe", island)
+	stranded["pos"] = Vector2(island) + Vector2(0.5, 0.5)
+	_check(sim._find_path(sim.colonist_tile(mage), island).is_empty(), "no path leads to the island")
+	_cast(sim, "firebolt", {"animal_id": int(stranded["id"])}, mage)
+	_check(float(stranded["hp"]) < float(stranded["max_hp"]), "a mage casts across water from the near bank")
+
+	# A caster with nowhere to go gives up at once.
+	stranded["hp"] = stranded["max_hp"]
+	mage["pos"] = Vector2(sim._nearest_walkable(island - Vector2i(13, 0))) + Vector2(0.5, 0.5)
+	mage["mana"] = HFClasses.max_mana(mage)
+	_flood_around(sim, sim.colonist_tile(mage))
+	_check(bool(sim.magic.order("firebolt", {"animal_id": int(stranded["id"])})["ok"]), "a stranded mage takes the order")
+	sim.magic.tick(mage, STEP, 0.0)
+	_check(mage["cast"].is_empty() and is_equal_approx(float(stranded["hp"]), float(stranded["max_hp"])), "and gives up when no spot is in range")
 	_signed_off += 1
 
 func _test_casting_unasked() -> void:
