@@ -10,5 +10,9 @@ F11 or Control+Command+F switches full screen on and off.
 The colony is saved at dawn and when you close the game, in
 ~/Library/Application Support/Godot/app_userdata/Hearthfall Colony
 
+AI colonists are off until you choose AI COLONISTS on the title screen. They
+think on this computer, with a free app called Ollama. The game shows you how
+to get it.
+
 The game runs on Apple silicon with macOS 13 or later, and on Intel Macs with
 macOS 11 or later.

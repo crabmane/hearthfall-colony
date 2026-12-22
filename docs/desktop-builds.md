@@ -13,6 +13,8 @@ The game comes as four downloads. Each has the game, a short `READ ME FIRST.txt`
 
 GitHub makes new builds for every pull request and every change to `main`, then plays each one on the system it is for. Open **Actions**, choose **Desktop builds** and the newest run, and look under **Artifacts**. Downloading needs a GitHub account, and GitHub keeps the files for 90 days. The steps are in `.github/workflows/desktop.yml`.
 
+GitHub is short of Apple silicon Macs. A run whose Mac never got a machine is marked as failed, although nothing in the game failed. **Re-run failed jobs** asks for one again. The app is the same one that is played on the Intel Mac.
+
 ## Make them yourself
 
 This needs a Linux machine with Node 18 or later, `zip`, and Godot 4.7.2 with its export templates.

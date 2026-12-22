@@ -15,5 +15,9 @@ F11 or Alt+Enter switches full screen on and off.
 The colony is saved at dawn and when you close the game, in
 %APPDATA%\Godot\app_userdata\Hearthfall Colony
 
+AI colonists are off until you choose AI COLONISTS on the title screen. They
+think on this computer, with a free app called Ollama. The game shows you how
+to get it.
+
 The game needs 64-bit Windows 10 or later and a graphics driver with
 OpenGL 3.3 or Direct3D 11.
