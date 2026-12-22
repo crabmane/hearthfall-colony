@@ -62,6 +62,10 @@ var temp_modifier_until: float = 0.0
 ## Optional link to the real world: the RealWorld autoload in the game, a fake
 ## in tests. With none set the colony keeps its own sky, exactly as before.
 var sky_source: Object = null
+## Optional thinking for the colonists: the LocalMind autoload in the game, a
+## fake in tests. With none set, or none ready, the rules below decide alone.
+var mind_source: Object = null
+var minds := ColonyMinds.new(self)
 ## True while the sky (hour, minute, season) follows the real world.
 var sky_real: bool = false
 ## True while weather and temperature come from a live weather report.
@@ -145,6 +149,7 @@ func new_colony(seed_value: int = 0) -> void:
 	last_autosave_day = 1
 	_sky_weather_settled = false
 	_sky_was_real = false
+	minds.reset()
 	job_scan_timer = 0.0
 	flavor_timer = 260.0
 	pending_fire_check = 0.0
@@ -192,6 +197,7 @@ func _process(delta: float) -> void:
 	_update_environment(game_minutes)
 	_update_colonists(scaled_delta, game_minutes)
 	_update_animals(scaled_delta, game_minutes)
+	minds.tick(delta)
 	realm.tick(scaled_delta, game_minutes)
 	job_scan_timer -= scaled_delta
 	if job_scan_timer <= 0.0:
@@ -1125,9 +1131,14 @@ func _recompute_mood(c: Dictionary) -> void:
 func _add_mood(c: Dictionary, label: String, value: float, hours: float = 6.0) -> void:
 	c["mood_events"].append({"label": label, "value": value, "until": time_min + hours * 60.0})
 	_recompute_mood(c)
+	minds.felt(c, label)
 
 func _maybe_thought(c: Dictionary) -> void:
 	if event_log.size() > 0 and str(event_log[-1].get("type", "")) == "story" and time_min - float(event_log[-1].get("time", 0.0)) < 90.0:
+		return
+	var own_thought := minds.thought_to_log(c)
+	if not own_thought.is_empty():
+		_log("%s: \"%s\"" % [str(c["first_name"]), own_thought], "story")
 		return
 	var thought := str(HFDefs.THOUGHTS[rng.randi_range(0, HFDefs.THOUGHTS.size() - 1)])
 	_log("%s %s" % [str(c["first_name"]), thought], "story")
@@ -1539,6 +1550,9 @@ func _on_arrive(c: Dictionary) -> void:
 			c["action_text"] = "Sleeping in a bed" if bed_id != -1 else "Sleeping on the ground"
 			c["path"].clear()
 		"social":
+			if bool(data.get("chosen", false)):
+				minds.meet(c)
+				return
 			var target := colonist_by_id(int(data.get("target_id", -1)))
 			if target.is_empty() or str(target["state"]) != "idle":
 				c["state"] = "idle"
@@ -1621,7 +1635,7 @@ func _end_sleep(c: Dictionary) -> void:
 	c["decision_timer"] = rng.randf_range(0.4, 1.4)
 
 func _tick_action(c: Dictionary, game_minutes: float) -> void:
-	if str(c["state"]) == "socializing":
+	if str(c["state"]) == "socializing" and not bool(c["action_data"].get("beside", false)):
 		var target := colonist_by_id(int(c.get("social_target", -1)))
 		if target.is_empty() or str(target["state"]) != "socializing":
 			_finish_action(c)
@@ -1690,13 +1704,16 @@ func _complete_social(c: Dictionary, data: Dictionary) -> void:
 		_add_mood(target, "A tense exchange", -3.0, 3.0)
 		if new_value < -35.0 and old_value >= -35.0:
 			_log("An argument leaves %s and %s avoiding each other." % [str(c["first_name"]), str(target["first_name"])], "story")
+	minds.talked(c, target, change)
 	c["social_cooldown"] = 180.0
 	target["social_cooldown"] = 180.0
-	target["state"] = "idle"
-	target["action_data"] = {}
-	target["action_text"] = "Idle"
-	target["decision_timer"] = rng.randf_range(0.3, 1.2)
-	target["social_target"] = -1
+	# Someone who went on working through the talk is left to it.
+	if not bool(data.get("beside", false)):
+		target["state"] = "idle"
+		target["action_data"] = {}
+		target["action_text"] = "Idle"
+		target["decision_timer"] = rng.randf_range(0.3, 1.2)
+		target["social_target"] = -1
 	_gain_skill(c, "social", 0.7)
 	_gain_skill(target, "social", 0.3)
 
@@ -1873,10 +1890,16 @@ func _release_job(c: Dictionary, drop_carry: bool = true) -> void:
 	c["path"].clear()
 	c["decision_timer"] = 0.35
 
-func _pick_job(c: Dictionary) -> bool:
+## Claims the best open job for this colonist. `wanted`, when given, narrows the
+## choice to the jobs it says yes to.
+func _pick_job(c: Dictionary, wanted: Callable = Callable()) -> bool:
+	if not wanted.is_valid() and minds.choose(c):
+		return true
 	var candidates: Array = []
 	for job in jobs:
 		if int(job.get("worker_id", -1)) != -1:
+			continue
+		if wanted.is_valid() and not bool(wanted.call(job)):
 			continue
 		if float(job.get("blocked_until", 0.0)) > time_min:
 			continue
@@ -2167,6 +2190,7 @@ func _work_speed(c: Dictionary, job: Dictionary) -> float:
 func _finish_job(c: Dictionary, job: Dictionary) -> void:
 	if job.is_empty():
 		return
+	minds.finished(c, job)
 	match str(job["type"]):
 		"build":
 			_complete_build(c, job)
@@ -2402,6 +2426,7 @@ func _complete_hunt(c: Dictionary, job: Dictionary, animal_override: Dictionary 
 		_spawn_pile("meat", amount, tile_of(Vector2(animal["pos"])))
 		stats["hunts"] = int(stats.get("hunts", 0)) + 1
 		_log("%s brings down %s. The colony will eat well." % [str(c["first_name"]), str(animal.get("name", "game"))], "story")
+	minds.brought_down(c, animal)
 	_gain_skill(c, "combat", 1.4)
 	_apply_work_hazard(c, "hunt")
 	animals.erase(animal)
@@ -3533,6 +3558,7 @@ func _save_data() -> Dictionary:
 func _load_data(data: Dictionary) -> bool:
 	if int(data.get("version", 0)) != 1:
 		return false
+	minds.reset()
 	world_seed = int(data.get("world_seed", 1))
 	map_w = int(data.get("map_w", HFDefs.MAP_W))
 	map_h = int(data.get("map_h", HFDefs.MAP_H))

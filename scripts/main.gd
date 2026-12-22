@@ -115,6 +115,7 @@ func _new_sim() -> ColonySim:
 	var new_sim := ColonySim.new()
 	new_sim.name = "ColonySimulation"
 	new_sim.sky_source = RealWorld
+	new_sim.mind_source = LocalMind
 	add_child(new_sim)
 	return new_sim
 
@@ -420,7 +421,7 @@ func _handle_key(event: InputEventKey) -> void:
 				world.reset_view()
 
 func _modal_open() -> bool:
-	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible or hud.sky_overlay.visible or hud.realm_overlay.visible
+	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible or hud.sky_overlay.visible or hud.mind_screen.root.visible or hud.realm_overlay.visible
 
 ## Acts on what the cursor pointed at; `hit` comes from the world's pick().
 func _handle_world_click(hit: Dictionary) -> void:

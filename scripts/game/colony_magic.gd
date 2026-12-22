@@ -451,6 +451,7 @@ func _land(c: Dictionary, spell_id: String, cast: Dictionary) -> void:
 			_sim._add_mood(patient, "Touched by solace", power, 8.0)
 			_sim._log("%s brings solace to %s." % [who, _whom(c, patient)], "story")
 	_sim.stats["spells"] = int(_sim.stats.get("spells", 0)) + 1
+	_sim.minds.cast(c, spell_id)
 	cancel_cast(c)
 	gain_xp(c, 1.0)
 	_sim.changed.emit()

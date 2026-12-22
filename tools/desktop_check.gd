@@ -13,6 +13,7 @@ var _answers: Array[String] = []
 var _main: Node
 var _hud: Node
 @onready var _sky: Node = get_node("/root/RealWorld")
+@onready var _mind: Node = get_node("/root/LocalMind")
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -29,6 +30,9 @@ func _play_first() -> void:
 	_check(_hud.title_screen.visible, "the title screen shows")
 	_check(_button(_hud.title_screen, "NO SAVED COLONY") != null, "a first start has nothing to continue")
 	await _picture("title")
+	var has_model := false
+	if OS.get_environment("DESKTOP_CHECK_MINDS") == "yes":
+		has_model = await _turn_on_minds()
 	_press(_hud.title_screen, "BEGIN A NEW COLONY")
 	_main.sim.set_speed(4)
 	var start := _clock()
@@ -44,12 +48,14 @@ func _play_first() -> void:
 		# A try that gets no answer is made again within seconds, so wait for that too.
 		await _until(func(): return not _sky.busy and _sky.next_refresh_seconds() > _sky.RETRY_SECONDS[0], "the weather lookup ends")
 		RenderingServer.render_loop_enabled = true
+	var thought := await _first_thought() if has_model else ""
 	_main.sim.set_speed(0)
 	await _picture("colony")
 	# The window is closed from outside next, so the saving is the game's own.
 	_report("first", {
 		"clock": _hud.clock_label.text,
 		"weather": {"arrived": _sky.has_live_weather(), "shown": _hud.weather_label.text, "problem": _sky.last_error, "answers": _answers},
+		"minds": {"thought": thought, "seconds": _mind.answer_seconds, "problem": _mind.last_error},
 		"colony": _colony(),
 		"machine": machine,
 	})
@@ -63,7 +69,7 @@ func _play_again() -> void:
 	_main.sim.set_speed(0)
 	# Through JSON like the first one, so whole numbers compare equal.
 	var after: Dictionary = JSON.parse_string(JSON.stringify(_colony()))
-	for key: String in ["day", "people", "resources", "buildings"]:
+	for key: String in ["day", "people", "characters", "ai_colonists", "resources", "buildings"]:
 		_check(after[key] == before[key], "%s came back: %s, then %s" % [key, before[key], after[key]])
 	_check(absf(after["minutes"] - before["minutes"]) < 1.0, "the time came back: %s, then %s" % [before["minutes"], after["minutes"]])
 	await _picture("continued")
@@ -82,6 +88,45 @@ func _play_again() -> void:
 		_press(_hud.pause_overlay, "SAVE AND QUIT")
 	else:
 		get_tree().quit(1)
+
+# --- AI colonists -----------------------------------------------------------
+
+## What a player does to get them. Ollama has to be running already. Gives whether
+## there is a model to think with.
+func _turn_on_minds() -> bool:
+	var screen: Control = _hud.mind_screen.root
+	_press(_hud.title_screen, "AI COLONISTS")
+	_press(screen, "SMALL")
+	_press(screen, "MINDS OF THEIR OWN")
+	var settled := func() -> bool: return _mind.state in [_mind.STATE_READY, _mind.STATE_NO_MODEL]
+	await _until(settled, "the game finds Ollama")
+	if _mind.state == _mind.STATE_NO_MODEL:
+		_press(screen, "DOWNLOAD, ABOUT 1.3 GB")
+		await _until(settled, "the download ends")
+	await _picture("ai_colonists")
+	_press(screen, "CLOSE")
+	return _mind.state == _mind.STATE_READY
+
+## Waits until somebody starts on a move the model picked for them, and says why.
+func _first_thought() -> String:
+	# Without a graphics card, drawing takes the processor that the model needs.
+	RenderingServer.render_loop_enabled = false
+	_main.sim.set_speed(1)
+	await _until(func(): return not _thinker().is_empty(), "a colonist thinks")
+	RenderingServer.render_loop_enabled = true
+	var person := _thinker()
+	if person.is_empty():
+		_failures.append("the model answers: %s" % _mind.last_error)
+		return ""
+	_main.world.focus_on(person["pos"], true)
+	return "%s: %s" % [person["name"], _main.sim.minds.spoken(person)]
+
+## The colonist with a thought over their head, or {}.
+func _thinker() -> Dictionary:
+	for person: Dictionary in _main.sim.colonists:
+		if _main.sim.minds.spoken(person) != "":
+			return person
+	return {}
 
 # --- Helpers ----------------------------------------------------------------
 
@@ -139,6 +184,8 @@ func _colony() -> Dictionary:
 		"day": _main.sim.absolute_day,
 		"minutes": _main.sim.time_min,
 		"people": _main.sim.colonists.map(func(person: Dictionary) -> String: return str(person["name"])),
+		"characters": _main.sim.colonists.map(func(person: Dictionary) -> String: return _main.sim.minds.character(person)),
+		"ai_colonists": _mind.enabled,
 		"resources": _main.sim.resources,
 		"buildings": _main.sim.buildings.size(),
 	}
