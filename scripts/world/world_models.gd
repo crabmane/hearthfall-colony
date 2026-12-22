@@ -75,6 +75,29 @@ static func object_height(key: String) -> float:
 			return 0.5
 	return 0.3
 
+## How much room each animal takes up, nose towards +Z, for clicking on it.
+static func animal_size(key: String) -> Vector3:
+	match key:
+		"deer_stag":
+			return Vector3(0.54, 1.35, 1.02)
+		"deer_doe":
+			return Vector3(0.24, 1.07, 1.02)
+		"bear":
+			return Vector3(0.54, 0.78, 1.22)
+		"wolf_grey", "wolf_black":
+			return Vector3(0.26, 0.72, 1.38)
+		"boar":
+			return Vector3(0.36, 0.56, 1.0)
+		"fox":
+			return Vector3(0.18, 0.46, 0.94)
+		"turkey":
+			return Vector3(0.36, 0.58, 0.52)
+		"owl":
+			return Vector3(0.66, 0.87, 0.24)
+		"rabbit":
+			return Vector3(0.2, 0.48, 0.42)
+	return Vector3(0.2, 0.54, 1.02)
+
 static func building_height(key: String) -> float:
 	match key:
 		"farm_plot", "stockpile":
