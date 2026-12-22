@@ -14,6 +14,8 @@ signal colonist_selected(id: int)
 signal priority_changed(colonist_id: int, job_id: String, value: int)
 signal center_on_building_requested(building_id: int)
 signal cloud_load_ready(data: String)
+signal full_screen_requested
+signal quit_requested
 
 var sim: ColonySim
 var _refresh_accum: float = 0.0
@@ -24,6 +26,7 @@ var title_screen: Control
 var title_continue: Button
 var title_new: Button
 var title_help: Button
+var title_quit: Button
 
 # Game interface
 var game_ui: Control
@@ -89,6 +92,7 @@ var work_overlay: Control
 var work_body: VBoxContainer
 var help_overlay: Control
 var pause_overlay: Control
+var pause_full_screen: Button
 var confirm_overlay: Control
 var confirm_text: Label
 var confirm_yes: Button
@@ -176,7 +180,7 @@ func show_title(has_save: bool = false) -> void:
 	_close_all_overlays()
 	title_continue.disabled = not has_save
 	title_continue.text = "CONTINUE COLONY" if has_save else "NO SAVED COLONY"
-	title_continue.tooltip_text = "Load the colony saved at the last dawn." if has_save else "Start a new colony first."
+	title_continue.tooltip_text = "Load the newest save of your colony." if has_save else "Start a new colony first."
 	title_screen.move_to_front()
 
 func show_game(colony_sim: ColonySim) -> void:
@@ -382,7 +386,13 @@ func _build_title_screen() -> void:
 	title_help = HFUI.button("HOW TO PLAY", 310)
 	title_help.custom_minimum_size.y = 42
 	title_help.pressed.connect(func(): _open_help(true))
-	content.add_child(title_help)
+	if HFDesktop.in_browser:
+		content.add_child(title_help)
+	else:
+		title_quit = HFUI.button("QUIT")
+		title_quit.custom_minimum_size.y = 42
+		title_quit.pressed.connect(func(): quit_requested.emit())
+		_add_button_pair(content, title_help, title_quit, 10)
 	# These two share a row. A row each would push the note below into the footer at 1280x720.
 	var title_extras := HBoxContainer.new()
 	title_extras.add_theme_constant_override("separation", 10)
@@ -1802,6 +1812,16 @@ func _make_overlay(width: float, height: float, dim_alpha: float = 0.72) -> Dict
 	panel.add_child(body)
 	return {"root": root, "panel": panel, "body": body}
 
+## Two buttons side by side, in the height of one.
+func _add_button_pair(parent: Control, first: Button, second: Button, gap: int = 8) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", gap)
+	parent.add_child(row)
+	for button: Button in [first, second]:
+		button.custom_minimum_size.x = 0.0
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(button)
+
 func _build_realm_overlay() -> void:
 	var shell := _make_overlay(1140, 0, 0.72)
 	realm_overlay = shell["root"]
@@ -1978,8 +1998,12 @@ func _build_help_overlay() -> void:
 	controls_panel.add_child(controls)
 	controls.add_child(HFUI.eyebrow("Controls", HFUI.AMBER))
 	controls.add_child(HFUI.label("WASD / arrows: move   ·   Q / E or right-drag: rotate   ·   R / F: tilt   ·   0: reset view   ·   Wheel: zoom   ·   Middle-drag: pan   ·   Right-click: cancel", 10, HFUI.MUTED))
-	controls.add_child(HFUI.label("Space: pause / resume   ·   F6: save   ·   F10: load autosave   ·   Esc: close menus or pause", 10, HFUI.MUTED))
-	controls.add_child(HFUI.label("The colony autosaves every dawn. New colonies overwrite the previous save at the next autosave.", 10, HFUI.SUBTLE))
+	var keys := "Space: pause / resume   ·   F6: save   ·   F10: load autosave   ·   Esc: close menus or pause"
+	if not HFDesktop.in_browser:
+		keys += "   ·   %s: full screen" % HFDesktop.full_screen_key_name()
+	controls.add_child(HFUI.label(keys, 10, HFUI.MUTED))
+	var saving := "The colony autosaves every dawn." if HFDesktop.in_browser else "The colony autosaves every dawn, and when you close the game."
+	controls.add_child(HFUI.label(saving + " New colonies overwrite the previous save at the next autosave.", 10, HFUI.SUBTLE))
 
 func _add_help_card(parent: HBoxContainer, title: String, entries: Array) -> void:
 	var panel := HFUI.panel(Color("#18251d"), Color("#405441"), 10.0, 1)
@@ -2041,7 +2065,14 @@ func _build_pause_overlay() -> void:
 	var help := HFUI.button("HOW TO PLAY", 420)
 	help.custom_minimum_size.y = 36
 	help.pressed.connect(func(): _open_help(false))
-	body.add_child(help)
+	if HFDesktop.in_browser:
+		body.add_child(help)
+	else:
+		pause_full_screen = HFUI.button("FULL SCREEN")
+		pause_full_screen.tooltip_text = "Or press %s at any time." % HFDesktop.full_screen_key_name()
+		pause_full_screen.pressed.connect(func(): full_screen_requested.emit())
+		get_window().size_changed.connect(_name_full_screen_button)
+		_add_button_pair(body, help, pause_full_screen)
 	var cloud := HFUI.button("CLOUD SAVES & RANKS", 420)
 	cloud.custom_minimum_size.y = 36
 	cloud.pressed.connect(func(): _open_cloud(false))
@@ -2053,13 +2084,18 @@ func _build_pause_overlay() -> void:
 	var title_button := HFUI.button("RETURN TO TITLE", 420)
 	title_button.custom_minimum_size.y = 36
 	title_button.pressed.connect(_confirm_return_title)
-	body.add_child(title_button)
-	var note := HFUI.label("Progress is saved automatically at dawn.", 10, HFUI.SUBTLE)
+	if HFDesktop.in_browser:
+		body.add_child(title_button)
+	else:
+		var quit := HFUI.button("SAVE AND QUIT")
+		quit.pressed.connect(func(): quit_requested.emit())
+		_add_button_pair(body, title_button, quit)
+	var note := HFUI.label("Progress is saved automatically at dawn." if HFDesktop.in_browser else "Progress is saved at dawn and when you close the game.", 10, HFUI.SUBTLE)
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	body.add_child(note)
 
 func _build_cloud_overlay() -> void:
-	var shell := _make_overlay(940, 660, 0.82)
+	var shell := _make_overlay(940, 660, 0.82) if HFDesktop.in_browser else _make_overlay(560, 0, 0.82)
 	cloud_overlay = shell["root"]
 	cloud_body = shell["body"]
 	cloud_overlay.visible = false
@@ -2105,6 +2141,9 @@ func _rebuild_cloud_overlay() -> void:
 	close.custom_minimum_size = Vector2(64, 25)
 	close.pressed.connect(_close_cloud)
 	header.add_child(close)
+	if not HFDesktop.in_browser:
+		cloud_body.add_child(_build_cloud_elsewhere())
+		return
 	var subtitle := HFUI.label("Signed-in colonies can travel between devices. Rankings are casual, client-reported records of what your settlement endured.", 11, HFUI.MUTED)
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cloud_body.add_child(subtitle)
@@ -2125,6 +2164,17 @@ func _rebuild_cloud_overlay() -> void:
 	scroll.add_child(cloud_scroll_box)
 	_build_cloud_saves_section()
 	_build_cloud_leaderboard_section()
+
+## Signing in needs the browser version, so this one says where things are.
+func _build_cloud_elsewhere() -> Control:
+	var panel := HFUI.panel(Color("#18251d"), Color("#405441"), 9.0, 1)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	box.add_child(HFUI.medium_label("Cloud saves and ranks are in the browser version", 12, HFUI.PARCHMENT))
+	var detail := HFUI.label("This version keeps your colonies on this computer. It saves at dawn, when you close the game, and whenever you choose SAVE COLONY in the menu.", 11, HFUI.MUTED)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(detail)
+	return panel
 
 func _build_cloud_status() -> Control:
 	var panel := HFUI.panel(Color("#18251d"), Color("#405441"), 9.0, 1)
@@ -2821,9 +2871,14 @@ func _open_pause() -> void:
 	_speed_before_pause = sim.speed if sim.speed > 0 else 1
 	sim.set_speed(0)
 	_update_pause_stats()
+	_name_full_screen_button()
 	pause_overlay.visible = true
 	pause_overlay.move_to_front()
 	_refresh_speed_buttons()
+
+func _name_full_screen_button() -> void:
+	if pause_full_screen != null:
+		pause_full_screen.text = "LEAVE FULL SCREEN" if HFDesktop.is_full_screen(get_window()) else "FULL SCREEN"
 
 func _resume_game() -> void:
 	pause_overlay.visible = false

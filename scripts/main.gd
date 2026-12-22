@@ -29,7 +29,10 @@ func _ready() -> void:
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	_build_layers()
 	_connect_hud()
-	hud.show_title(FileAccess.file_exists(ColonySim.SAVE_PATH))
+	if not HFDesktop.in_browser:
+		get_tree().auto_accept_quit = false
+		HFDesktop.open(get_window())
+	hud.show_title(not ColonySim.saves().is_empty())
 	set_process(true)
 
 func _build_layers() -> void:
@@ -100,6 +103,8 @@ func _connect_hud() -> void:
 	hud.colonist_selected.connect(_on_colonist_selected)
 	hud.center_on_building_requested.connect(_center_on_building)
 	hud.cloud_load_ready.connect(_on_cloud_load_ready)
+	hud.full_screen_requested.connect(_toggle_full_screen)
+	hud.quit_requested.connect(_save_and_quit.bind(ColonySim.SAVE_PATH))
 
 # -----------------------------------------------------------------------------
 # Game lifecycle
@@ -122,13 +127,15 @@ func _start_new_colony() -> void:
 
 func _continue_colony() -> void:
 	var new_sim := _new_sim()
-	if new_sim.load_game(new_sim.latest_save_path()):
-		_activate_sim(new_sim)
-		hud.toast("Colony restored from the last save.")
-		_center_camera()
-	else:
-		new_sim.queue_free()
-		hud.show_title(new_sim.save_exists())
+	# A save cut short, as when the computer turns off, must not hide the older ones.
+	for path in ColonySim.saves():
+		if new_sim.load_game(path):
+			_activate_sim(new_sim)
+			hud.toast("Colony restored from the last save.")
+			_center_camera()
+			return
+	new_sim.queue_free()
+	hud.show_title(false)
 
 func _activate_sim(new_sim: ColonySim) -> void:
 	if sim != null and is_instance_valid(sim) and sim != new_sim:
@@ -159,6 +166,21 @@ func _return_to_title() -> void:
 	_cancel_tool()
 	world.clear_selection()
 	hud.show_title(sim != null and sim.save_exists())
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and not HFDesktop.in_browser:
+		_save_and_quit(ColonySim.EXIT_SAVE_PATH)
+
+## Closes the game with the colony saved, or asks first if it cannot be saved.
+func _save_and_quit(path: String) -> void:
+	if not game_active or sim.save_game(path):
+		_quit()
+	else:
+		hud.confirm_action("The colony could not be saved. Quit anyway? Progress since the last save will be lost.", _quit)
+
+func _quit() -> void:
+	HFDesktop.close(get_window())
+	get_tree().quit()
 
 func _load_colony() -> void:
 	if sim == null:
@@ -342,7 +364,13 @@ func _cancel_or_deselect() -> void:
 	if hud.inspector_panel.visible:
 		hud.close_inspector()
 
+func _toggle_full_screen() -> void:
+	HFDesktop.set_full_screen(get_window(), not HFDesktop.is_full_screen(get_window()))
+
 func _handle_key(event: InputEventKey) -> void:
+	if HFDesktop.is_full_screen_key(event):
+		_toggle_full_screen()
+		return
 	if not game_active:
 		return
 	match event.keycode:

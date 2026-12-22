@@ -11,6 +11,8 @@ signal autosaved
 
 const SAVE_PATH := "user://hearthfall_colony.json"
 const AUTOSAVE_PATH := "user://hearthfall_autosave.json"
+## Written when the game is closed. It leaves the dawn autosave to go back to.
+const EXIT_SAVE_PATH := "user://hearthfall_exit.json"
 const GAME_MIN_PER_SECOND := 6.0
 const BASE_STORAGE := 90.0
 const COLONY_CENTER := Vector2(23.0, 16.0)
@@ -3363,29 +3365,33 @@ func _check_objectives() -> void:
 # Persistence
 # -----------------------------------------------------------------------------
 
+## The colonies saved on this computer, newest first.
+static func saves() -> Array[String]:
+	var found: Array[String] = []
+	# File times are in whole seconds, so the later of these goes first in a tie.
+	for path in [AUTOSAVE_PATH, SAVE_PATH, EXIT_SAVE_PATH]:
+		if not FileAccess.file_exists(path):
+			continue
+		var at := 0
+		while at < found.size() and FileAccess.get_modified_time(found[at]) > FileAccess.get_modified_time(path):
+			at += 1
+		found.insert(at, path)
+	return found
+
 func save_exists() -> bool:
-	return FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(AUTOSAVE_PATH)
+	return not saves().is_empty()
 
 func autosave_exists() -> bool:
 	return FileAccess.file_exists(AUTOSAVE_PATH)
-
-func latest_save_path() -> String:
-	var manual_exists := FileAccess.file_exists(SAVE_PATH)
-	var auto_exists := FileAccess.file_exists(AUTOSAVE_PATH)
-	if manual_exists and auto_exists:
-		return SAVE_PATH if FileAccess.get_modified_time(SAVE_PATH) >= FileAccess.get_modified_time(AUTOSAVE_PATH) else AUTOSAVE_PATH
-	if auto_exists:
-		return AUTOSAVE_PATH
-	return SAVE_PATH
 
 func save_game(path: String = SAVE_PATH) -> bool:
 	var data := _save_data()
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify(data))
+	var stored := file.store_string(JSON.stringify(data))
 	file.close()
-	return true
+	return stored
 
 func serialize_state() -> String:
 	return JSON.stringify(_save_data())
