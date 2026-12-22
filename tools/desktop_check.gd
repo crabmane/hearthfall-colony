@@ -5,7 +5,7 @@ extends Node
 # beside the program. tools/ is left out of every build.
 
 const PLAY_MINUTES := 30.0
-const PATIENCE_SECONDS := 150.0
+const PATIENCE_SECONDS := 300.0
 
 var _out := OS.get_environment("DESKTOP_CHECK_OUT")
 var _failures: Array[String] = []
@@ -31,13 +31,19 @@ func _play_first() -> void:
 	await _picture("title")
 	_press(_hud.title_screen, "BEGIN A NEW COLONY")
 	_main.sim.set_speed(4)
+	var start := _clock()
+	await _until(func(): return _clock() - start >= PLAY_MINUTES, "the colony's clock runs")
+	var machine := _machine()
 	if OS.get_environment("DESKTOP_CHECK_WEATHER") == "yes":
 		await _until(func(): return _button(_hud, "USE REAL WEATHER") != null, "the game offers the real weather")
 		_note_answers()
+		# The lookup moves on once a frame. Without a graphics card a frame can take a
+		# second, and the services hang up on anyone that slow. So nothing is drawn now.
+		RenderingServer.render_loop_enabled = false
 		_press(_hud, "USE REAL WEATHER")
-		await _until(func(): return not _sky.busy, "the weather lookup ends")
-	var start := _clock()
-	await _until(func(): return _clock() - start >= PLAY_MINUTES, "the colony's clock runs")
+		# A try that gets no answer is made again within seconds, so wait for that too.
+		await _until(func(): return not _sky.busy and _sky.next_refresh_seconds() > _sky.RETRY_SECONDS[0], "the weather lookup ends")
+		RenderingServer.render_loop_enabled = true
 	_main.sim.set_speed(0)
 	await _picture("colony")
 	# The window is closed from outside next, so the saving is the game's own.
@@ -45,7 +51,7 @@ func _play_first() -> void:
 		"clock": _hud.clock_label.text,
 		"weather": {"arrived": _sky.has_live_weather(), "shown": _hud.weather_label.text, "problem": _sky.last_error, "answers": _answers},
 		"colony": _colony(),
-		"machine": _machine(),
+		"machine": machine,
 	})
 	if not _failures.is_empty():
 		get_tree().quit(1)

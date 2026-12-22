@@ -17,7 +17,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PATIENCE = 300_000;
+// Without a graphics card a Mac draws about one frame a second.
+const PATIENCE = 600_000;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const options = process.argv.slice(2).filter((word) => word.startsWith("--"));
 const [archive, outFolder] = process.argv.slice(2).filter((word) => !word.startsWith("--"));
@@ -101,8 +102,9 @@ function log(name) {
 
 function checkLog(name) {
   const lines = fs.readFileSync(path.join(out, `${name}.log`), "utf8").split("\n");
-  // A machine without a sound card is not the build's fault. The game goes on in silence.
-  const errors = lines.filter((line, index) => /^(SCRIPT )?ERROR:/.test(line) && !/audio_driver_/.test(lines[index + 1]));
+  // A machine without a sound card, or a weather service that hangs up, is not the build's
+  // fault. The game goes on without.
+  const errors = lines.filter((line, index) => /^(SCRIPT )?ERROR:/.test(line) && !/audio_driver_|stream_peer_(tcp|mbedtls)/.test(lines[index + 1]));
   if (errors.length > 0 && !options.includes("--any-art")) fail(`${name}.log has ${errors.length} errors, first: ${errors[0]}`);
 }
 
@@ -126,7 +128,7 @@ async function check() {
   const program = findProgram();
   if (!program.endsWith(".exe")) fs.accessSync(program, fs.constants.X_OK);
 
-  await finish(start(program, ["--quit-after", "200", ...log("untouched")]), "the untouched build", 120_000);
+  await finish(start(program, ["--quit-after", "200", ...log("untouched")]), "the untouched build");
   checkLog("untouched");
   console.log("The untouched build opens and closes.");
 
