@@ -155,8 +155,9 @@ func new_colony(seed_value: int = 0) -> void:
 	}
 	magic.reset()
 	_sync_calendar()
-	_generate_world()
-	HFRealmShore.open_river(self)
+	# The wider world comes first: the land here takes after what lies around it.
+	realm.generate(world_seed)
+	HFColonyLand.grow(self)
 	_setup_starting_colony()
 	magic.assign_founders()
 	_setup_relationships()
@@ -169,7 +170,6 @@ func new_colony(seed_value: int = 0) -> void:
 		_sync_calendar()
 	_log("The first hearth is lit at the edge of the pines.", "story")
 	_alert("The colony is founded", "Six survivors have claimed this clearing. Keep them fed, warm, and hopeful.", "info", 360.0)
-	realm.generate(world_seed)
 	_scan_jobs()
 	changed.emit()
 	objectives_changed.emit(objectives.duplicate(true))
@@ -316,105 +316,8 @@ func living_count() -> int:
 	return colonists.size()
 
 # -----------------------------------------------------------------------------
-# World generation and queries
+# Founding and queries
 # -----------------------------------------------------------------------------
-
-func _generate_world() -> void:
-	for y in range(map_h):
-		var row: Array = []
-		for x in range(map_w):
-			row.append({
-				"terrain": "grass",
-				"object": "",
-				"building_id": -1,
-				"variant": rng.randi_range(0, 4),
-				"regrow_at": 0.0,
-				"regrow_key": "",
-			})
-		tiles.append(row)
-	# A cold pond in the northwest corner.
-	var pond_center := Vector2(8.0, 7.0)
-	for y in range(3, 13):
-		for x in range(3, 15):
-			var d := Vector2(x, y).distance_to(pond_center)
-			if d < 3.0:
-				tiles[y][x]["terrain"] = "water"
-				tiles[y][x]["object"] = ""
-			elif d < 4.4 and rng.randf() < 0.28:
-				tiles[y][x]["object"] = "reeds"
-	# A worn trail through the clearing.
-	for x in range(13, 35):
-		var trail_y := 19 + int(round(sin(float(x) * 0.3) * 1.2))
-		if trail_y >= 0 and trail_y < map_h:
-			tiles[trail_y][x]["terrain"] = "path"
-	# Forest, scattered stone, and forage.
-	for y in range(map_h):
-		for x in range(map_w):
-			var tile: Dictionary = tiles[y][x]
-			if tile["terrain"] == "water":
-				continue
-			var pos := Vector2(x, y)
-			var dist := pos.distance_to(COLONY_CENTER)
-			if dist < 8.0:
-				if rng.randf() < 0.035:
-					tile["object"] = ["dead_shrub", "mushrooms"][rng.randi_range(0, 1)]
-				continue
-			if dist < 11.0:
-				if rng.randf() < 0.13:
-					tile["object"] = ["berry_bush", "dead_shrub", "mushrooms", "boulder"][rng.randi_range(0, 3)]
-				continue
-			if rng.randf() < 0.38:
-				var roll := rng.randf()
-				if roll < 0.53:
-					tile["object"] = "pine"
-				elif roll < 0.72:
-					tile["object"] = "oak"
-				elif roll < 0.85:
-					tile["object"] = "birch"
-				elif roll < 0.94:
-					tile["object"] = "berry_bush"
-				else:
-					tile["object"] = "dead_shrub"
-			elif rng.randf() < 0.045:
-				tile["object"] = ["boulder", "stone_outcrop", "mushrooms"][rng.randi_range(0, 2)]
-	# Guaranteed nearby forage and stone for a readable opening.
-	for entry in [
-		[COLONY_CENTER.x - 6, COLONY_CENTER.y - 2, "berry_bush"],
-		[COLONY_CENTER.x + 7, COLONY_CENTER.y - 4, "berry_bush"],
-		[COLONY_CENTER.x - 4, COLONY_CENTER.y + 5, "berry_bush"],
-		[COLONY_CENTER.x + 5, COLONY_CENTER.y + 5, "mushrooms"],
-		[COLONY_CENTER.x + 10, COLONY_CENTER.y - 2, "stone_outcrop"],
-		[COLONY_CENTER.x + 11, COLONY_CENTER.y + 2, "boulder"],
-		[COLONY_CENTER.x - 10, COLONY_CENTER.y - 5, "pine"],
-		[COLONY_CENTER.x - 11, COLONY_CENTER.y + 3, "oak"],
-	]:
-		var ix := clampi(int(entry[0]), 0, map_w - 1)
-		var iy := clampi(int(entry[1]), 0, map_h - 1)
-		if tiles[iy][ix]["terrain"] != "water":
-			tiles[iy][ix]["object"] = str(entry[2])
-	# Ore and coal live farther out, but remain reachable.
-	for i in range(5):
-		var ox := clampi(35 + i, 0, map_w - 1)
-		var oy := clampi(10 + i * 2, 0, map_h - 1)
-		tiles[oy][ox]["object"] = "iron_vein" if i < 3 else "coal_seam"
-	# Dense border forest frames the clearing and keeps the map legible.
-	for x in range(map_w):
-		for y in [0, 1, map_h - 2, map_h - 1]:
-			if tiles[y][x]["terrain"] != "water" and rng.randf() < 0.8:
-				tiles[y][x]["object"] = "pine"
-	for y in range(map_h):
-		for x in [0, 1, map_w - 2, map_w - 1]:
-			if tiles[y][x]["terrain"] != "water" and rng.randf() < 0.8:
-				tiles[y][x]["object"] = "pine"
-	_clear_area(Rect2i(19, 12, 9, 8))
-
-func _clear_area(rect: Rect2i) -> void:
-	for y in range(maxi(0, rect.position.y), mini(map_h, rect.position.y + rect.size.y)):
-		for x in range(maxi(0, rect.position.x), mini(map_w, rect.position.x + rect.size.x)):
-			tiles[y][x]["object"] = ""
-			tiles[y][x]["building_id"] = -1
-			if tiles[y][x]["terrain"] == "water":
-				tiles[y][x]["terrain"] = "grass"
 
 func _setup_starting_colony() -> void:
 	_add_building("stockpile", Vector2i(22, 16), true, false)
@@ -441,8 +344,8 @@ func _setup_relationships() -> void:
 	_recompute_all_moods()
 
 func _spawn_initial_wildlife() -> void:
-	for entry in [["deer_doe", Vector2i(37, 7)], ["rabbit", Vector2i(14, 25)], ["fox", Vector2i(36, 26)]]:
-		_spawn_animal(str(entry[0]), entry[1])
+	for key in ["deer_doe", "rabbit", "fox"]:
+		_spawn_animal(key, _wild_tile(12.0))
 
 func _tile_in_bounds(tile: Vector2i) -> bool:
 	return tile.x >= 0 and tile.y >= 0 and tile.x < map_w and tile.y < map_h
@@ -553,6 +456,37 @@ func _best_adjacent_tile(building: Dictionary, from: Vector2) -> Vector2i:
 			best_dist = dist
 			best = tile
 	return best
+
+# Every tile that can be walked to from here. Corners are never cut, so this is the
+# same ground that _find_path can cover.
+func reachable_from(from: Vector2i) -> Dictionary:
+	var found := {}
+	if not is_walkable(from):
+		return found
+	var edge: Array[Vector2i] = [from]
+	found[from] = true
+	while not edge.is_empty():
+		var tile: Vector2i = edge.pop_back()
+		for step in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var next: Vector2i = tile + step
+			if not found.has(next) and is_walkable(next):
+				found[next] = true
+				edge.append(next)
+	return found
+
+# A random place in the wilds, at least this far out, with a way to the hearth. A
+# colony that has walled itself in still has wilds beyond the wall.
+func _wild_tile(away: float) -> Vector2i:
+	for reach in [reachable_from(_nearest_walkable(tile_of(COLONY_CENTER))), {}]:
+		var wilds: Array[Vector2i] = []
+		for y in range(map_h):
+			for x in range(map_w):
+				var tile := Vector2i(x, y)
+				if Vector2(tile).distance_to(COLONY_CENTER) >= away and is_walkable(tile) and (reach.is_empty() or reach.has(tile)):
+					wilds.append(tile)
+		if not wilds.is_empty():
+			return wilds[rng.randi_range(0, wilds.size() - 1)]
+	return Vector2i(-1, -1)
 
 func _nearest_walkable(tile: Vector2i) -> Vector2i:
 	if is_walkable(tile):
@@ -729,6 +663,8 @@ func can_place_building(key: String, origin: Vector2i) -> String:
 				return "Clear the trees and stone first."
 	if bool(def.get("shore", false)) and not HFRealmShore.touches_water(self, Rect2i(origin, size)):
 		return "This must stand at the water's edge."
+	if bool(def.get("shore", false)) and not HFRealmShore.boats_can_reach(self, Rect2i(origin, size)):
+		return "No boat can reach this water. Try a shore that runs off the map."
 	if not has_resources(def.get("cost", {})):
 		return "Not enough materials."
 	return ""
@@ -3110,9 +3046,7 @@ func _update_ambient_events(game_minutes: float) -> void:
 			else:
 				passive += 1
 		if passive < 4 and rng.randf() < 0.55:
-			var spawn := Vector2i(rng.randi_range(3, map_w - 4), rng.randi_range(3, map_h - 4))
-			if Vector2(spawn).distance_to(COLONY_CENTER) > 10.0:
-				_spawn_animal(["rabbit", "deer_doe", "turkey", "fox"][rng.randi_range(0, 3)], spawn)
+			_spawn_animal(["rabbit", "deer_doe", "turkey", "fox"][rng.randi_range(0, 3)], _wild_tile(10.0))
 		if is_night() and hostile < 3 and absolute_day > 3 and rng.randf() < 0.24:
 			var season_pressure := 1.6 if season_index == 3 else 1.0
 			var wolf_chance := 0.16 * season_pressure
@@ -3134,8 +3068,11 @@ func _roll_daily_event() -> void:
 		_alert("Morale is fraying", "Too many needs are going unmet. Warm beds, warm food, and good company will help.", "warning", 360.0)
 	var roll := rng.randf()
 	if roll < 0.07 and colonists.size() < HFDefs.COLONIST_CAP:
-		var edge := Vector2i(rng.randi_range(3, 9), rng.randi_range(3, map_h - 4))
-		var spawn := _nearest_walkable(edge)
+		# They come in where there is a way through to the hearth, or are let in over the wall.
+		var spawn := _nearest_walkable(tile_of(COLONY_CENTER))
+		var gates := HFRealmShore.gates(self, spawn)
+		if not gates.is_empty():
+			spawn = gates[rng.randi_range(0, gates.size() - 1)]
 		if spawn.x >= 0:
 			var newcomer := _add_colonist(spawn)
 			if not newcomer.is_empty():
@@ -3242,8 +3179,7 @@ func _spawn_animal(key: String, tile: Vector2i) -> Dictionary:
 func _spawn_wolf_pack(count: int) -> void:
 	var spotted := false
 	for i in range(count):
-		var edge := Vector2i(rng.randi_range(3, 9), rng.randi_range(3, map_h - 4))
-		var spawn := _nearest_walkable(edge)
+		var spawn := _wild_tile(14.0)
 		if spawn.x >= 0:
 			_spawn_animal("wolf_grey" if rng.randf() < 0.7 else "wolf_black", spawn)
 			spotted = true
@@ -3825,7 +3761,7 @@ func tile_hover_text(tile: Vector2i) -> String:
 		var od: Dictionary = HFDefs.OBJECTS.get(object_key, {})
 		return str(od.get("name", object_key.capitalize()))
 	if str(t.get("terrain", "")) == "water":
-		return "Cold pond water"
+		return "Cold, clear water"
 	if str(t.get("terrain", "")) == "path":
 		return "Worn trail"
 	return "Open ground"

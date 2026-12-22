@@ -98,15 +98,14 @@ func _check_worlds() -> void:
 
 func _check_shore() -> void:
 	var sim := _colony()
-	for y in range(HFRealmShore.RIVER_LENGTH + 1):
-		_check(str(sim.tiles[y][8]["terrain"]) == "water", "the river runs from the pond to the edge")
+	_check(not HFRealmShore.open_waters(sim).is_empty(), "there is water that runs off the map")
 	_check(not sim.can_place_building("dock", Vector2i(24, 18)).is_empty(), "a dock cannot stand inland")
 	var home := _build_dock(sim)
 	_check(not home.is_empty(), "there is room for a dock")
 	_check(HFRealmShore.touches_water(sim, Rect2i(Vector2i(home["origin"]), Vector2i(2, 2))), "the dock touches the water")
 	_check(HFRealmShore.berths(sim).size() >= 4, "boats have places to tie up")
 	var route := HFRealmShore.boat_route(sim, 0)
-	_check(route.size() >= 2 and Vector2(route[0]).y < 0.0, "boats sail in from beyond the map")
+	_check(route.size() >= 2 and not Rect2(0, 0, sim.map_w, sim.map_h).has_point(route[0]), "boats sail in from beyond the map")
 	_check(HFRealmShore.road_in(sim, 0).size() > 6, "caravans have a way in")
 	var quay := HFRealmShore.quay_tile(sim)
 	_check(not sim._find_path(sim.tile_of(ColonySim.COLONY_CENTER), quay).is_empty(), "colonists can walk to the dock")

@@ -132,7 +132,7 @@ func _run_rivers(rng: RandomNumberGenerator, tall: Array[float]) -> void:
 				cells[cell.y * w + cell.x] = RIVER
 
 func _choose_home(rng: RandomNumberGenerator) -> bool:
-	var open_sea := flood(_first_sea(), true)
+	var open_sea := flood(first_sea(), true)
 	var middle := Vector2(w, h) * 0.5
 	var best := Vector2i(-1, -1)
 	var best_score := -1e9
@@ -156,7 +156,7 @@ func _choose_home(rng: RandomNumberGenerator) -> bool:
 	home = best
 	return best.x >= 0
 
-func _first_sea() -> Vector2i:
+func first_sea() -> Vector2i:
 	for x in range(w):
 		if at(Vector2i(x, 0)) == SEA:
 			return Vector2i(x, 0)

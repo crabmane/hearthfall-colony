@@ -1,16 +1,16 @@
 class_name HFRealmShore
 extends RefCounted
 
-# Where the wider world touches the colony's own map: the river, the dock's
-# berths, the road in, and the places raiders land and look for loot.
+# Where the wider world touches the colony's own map: the open water, the dock's
+# berths, the road in, and the places raiders land and look for loot. The land is
+# different in every colony, so each of these is found on the map, never assumed.
 
+const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+# Only for colonies from before the land was grown from its seed.
 const POND := Vector2i(8, 7)
 const RIVER_COLUMNS := [7, 8, 9]
 const RIVER_LENGTH := 5
 const BANK_COLUMNS := [5, 6, 10, 11]
-const SIDES: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
-# Where raiders come out of the trees, and where they can leave again.
-const GATES: Array[Vector2i] = [Vector2i(3, 20), Vector2i(20, 30), Vector2i(43, 24), Vector2i(43, 10), Vector2i(30, 2), Vector2i(30, 30)]
 
 # Opens the pond to the north edge of the map so boats can reach it. An older
 # save keeps its land if anything already stands in the way.
@@ -45,11 +45,48 @@ static func open_river(sim: ColonySim) -> bool:
 				tile["regrow_key"] = ""
 	return true
 
-static func _is_water(sim: ColonySim, cell: Vector2i) -> bool:
+static func is_water(sim: ColonySim, cell: Vector2i) -> bool:
 	return sim._tile_in_bounds(cell) and str(sim.tiles[cell.y][cell.x]["terrain"]) == "water"
 
 static func touches_water(sim: ColonySim, footprint: Rect2i) -> bool:
-	return sim._adjacent_tiles(footprint).any(func(cell): return _is_water(sim, cell))
+	return sim._adjacent_tiles(footprint).any(func(cell): return is_water(sim, cell))
+
+# Every water cell joined to this one.
+static func _pool(sim: ColonySim, from: Vector2i) -> Dictionary:
+	var found := {}
+	if not is_water(sim, from):
+		return found
+	var edge: Array[Vector2i] = [from]
+	found[from] = true
+	while not edge.is_empty():
+		var cell: Vector2i = edge.pop_back()
+		for side in SIDES:
+			var next: Vector2i = cell + side
+			if not found.has(next) and is_water(sim, next):
+				found[next] = true
+				edge.append(next)
+	return found
+
+# How many steps this cell is from the edge of the map.
+static func rim(sim: ColonySim, cell: Vector2i) -> int:
+	return mini(mini(cell.x, cell.y), mini(sim.map_w - 1 - cell.x, sim.map_h - 1 - cell.y))
+
+# The waters that run off the edge of the map, where a boat can come and go.
+static func open_waters(sim: ColonySim) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	for y in range(sim.map_h):
+		for x in range(sim.map_w):
+			var cell := Vector2i(x, y)
+			if rim(sim, cell) == 0 and is_water(sim, cell) and not found.any(func(water): return water.has(cell)):
+				found.append(_pool(sim, cell))
+	return found
+
+# Whether a dock on this ground could be reached by boat. A map with no way in by water
+# at all is an old one, and any shore will do there.
+static func boats_can_reach(sim: ColonySim, footprint: Rect2i) -> bool:
+	var waters := open_waters(sim)
+	return waters.is_empty() or sim._adjacent_tiles(footprint).any(func(cell):
+		return waters.any(func(water): return water.has(cell)))
 
 # Which way a dock on this ground looks: towards the side with the most water.
 static func water_side(sim: ColonySim, footprint: Rect2i) -> Vector2i:
@@ -65,7 +102,7 @@ static func water_side(sim: ColonySim, footprint: Rect2i) -> Vector2i:
 					edge.x = footprint.end.x - 1
 				if side.y > 0:
 					edge.y = footprint.end.y - 1
-				wet += int(_is_water(sim, edge + side * reach))
+				wet += int(is_water(sim, edge + side * reach))
 		if wet > most:
 			most = wet
 			best = side
@@ -86,12 +123,25 @@ static func dock(sim: ColonySim) -> Dictionary:
 static func berths(sim: ColonySim) -> Array[Vector2i]:
 	var found: Array[Vector2i] = []
 	var home := dock(sim)
-	var middle := Vector2(POND) + Vector2(0.5, 0.5) if home.is_empty() else sim.building_center(home)
-	var water: Array[Vector2i] = []
-	for y in range(sim.map_h):
-		for x in range(sim.map_w):
-			if _is_water(sim, Vector2i(x, y)):
-				water.append(Vector2i(x, y))
+	var middle := ColonySim.COLONY_CENTER
+	var reach := {}
+	var waters := open_waters(sim)
+	if not home.is_empty():
+		middle = sim.building_center(home)
+		var shore := sim._adjacent_tiles(Rect2i(home["origin"], home["size"]))
+		for water in waters:
+			if shore.any(func(cell): return water.has(cell)):
+				reach.merge(water)
+	if reach.is_empty():
+		for water in waters:
+			reach.merge(water)
+	# A colony saved on a sealed pond still has somewhere to keep its boats.
+	if reach.is_empty():
+		for y in range(sim.map_h):
+			for x in range(sim.map_w):
+				if is_water(sim, Vector2i(x, y)):
+					reach[Vector2i(x, y)] = true
+	var water: Array = reach.keys()
 	water.sort_custom(func(a, b): return _gap(a, middle) < _gap(b, middle))
 	for cell in water:
 		if found.all(func(other): return Vector2(other).distance_to(Vector2(cell)) >= 2.0):
@@ -114,8 +164,12 @@ static func boat_route(sim: ColonySim, slot: int) -> Array:
 	var edge: Array[Vector2i] = [goal]
 	while not edge.is_empty():
 		var cell: Vector2i = edge.pop_front()
-		if cell.y == 0 or cell.x == 0 or cell.y == sim.map_h - 1 or cell.x == sim.map_w - 1:
-			var route: Array = [Vector2(cell) + Vector2(0.5, -1.5)]
+		if rim(sim, cell) == 0:
+			var out := SIDES[0]
+			for side in SIDES:
+				if not sim._tile_in_bounds(cell + side):
+					out = side
+			var route: Array = [Vector2(cell) + Vector2(0.5, 0.5) + Vector2(out) * 2.0]
 			while cell != goal:
 				route.append(Vector2(cell) + Vector2(0.5, 0.5))
 				cell = came[cell]
@@ -123,22 +177,54 @@ static func boat_route(sim: ColonySim, slot: int) -> Array:
 			return route
 		for side in SIDES:
 			var next: Vector2i = cell + side
-			if not came.has(next) and _is_water(sim, next):
+			if not came.has(next) and is_water(sim, next):
 				came[next] = cell
 				edge.append(next)
 	# A pond with no river: the boat is carried over the last rise and set down here.
 	var here := Vector2(goal) + Vector2(0.5, 0.5)
 	return [here, here]
 
+# Where people on foot come onto the map: for each half of each side, the ground
+# nearest the edge that can be walked to from here. Trails come first. A side that lies
+# behind water is only used when there is no other way in.
+static func gates(sim: ColonySim, from: Vector2i) -> Array[Vector2i]:
+	var best := {}
+	for cell in sim.reachable_from(from):
+		var inland := rim(sim, cell)
+		if inland > 7:
+			continue
+		for side in SIDES:
+			var along: int = cell.x if side.x == 0 else cell.y
+			var length := sim.map_w if side.x == 0 else sim.map_h
+			var depth: int = cell.y if side.x == 0 else cell.x
+			if side.x > 0:
+				depth = sim.map_w - 1 - cell.x
+			elif side.y > 0:
+				depth = sim.map_h - 1 - cell.y
+			if depth != inland:
+				continue
+			var half := 1 if along * 2 >= length else 0
+			var score := float(depth) * 2.0 + absf(float(along) - float(length) * (0.25 + 0.5 * half)) * 0.15
+			if str(sim.tiles[cell.y][cell.x]["terrain"]) == "path":
+				score -= 100.0
+			var key := [side, half]
+			if not best.has(key) or score < float(best[key][0]):
+				best[key] = [score, cell]
+	var order: Array = best.values()
+	order.sort_custom(func(a, b): return a[0] < b[0])
+	var found: Array[Vector2i] = []
+	var by_land := order.any(func(entry): return rim(sim, entry[1]) <= 2)
+	for entry in order:
+		if not found.has(entry[1]) and (rim(sim, entry[1]) <= 2 or not by_land):
+			found.append(entry[1])
+	return found
+
 # The way a caravan walks in, from the edge of the map to the open ground by the trail.
 static func road_in(sim: ColonySim, slot: int) -> Array:
 	var stop := sim._nearest_walkable(Vector2i(28 + slot * 2, 20))
 	if stop.x < 0:
 		return []
-	for start in [Vector2i(44, 19), Vector2i(43, 24), Vector2i(43, 10), Vector2i(30, 30), Vector2i(20, 30), Vector2i(30, 2), Vector2i(3, 20)]:
-		var gate := sim._nearest_walkable(start)
-		if gate.x < 0:
-			continue
+	for gate in gates(sim, stop):
 		var path := sim._find_path(gate, stop)
 		if path.size() >= 6:
 			var route: Array = [Vector2(gate) + Vector2(0.5, 0.5)]
@@ -148,33 +234,38 @@ static func road_in(sim: ColonySim, slot: int) -> Array:
 	var here := Vector2(stop) + Vector2(0.5, 0.5)
 	return [here, here]
 
-# Raiders come ashore by the river, or out of whichever trees have a way through.
+# Raiders come ashore from open water, or out of the trees on any side with a way
+# through to the stores.
 static func raid_landing(sim: ColonySim, by_water: bool) -> Vector2i:
-	var gates := GATES.duplicate()
+	var stores := stores_tile(sim, ColonySim.COLONY_CENTER)
 	if by_water:
-		gates.push_front(Vector2i(11, 2))
-	else:
-		# Not always the same side.
-		var turn := sim.realm.rng.randi_range(0, gates.size() - 1)
-		gates.append_array(gates.slice(0, turn))
-		gates = gates.slice(turn)
-	for start in gates:
-		var gate := sim._nearest_walkable(start)
-		if gate.x >= 0 and not sim._find_path(gate, stores_tile(sim, Vector2(gate))).is_empty():
-			return gate
-	return Vector2i(-1, -1)
+		var beach := Vector2i(-1, -1)
+		var near := 1e9
+		var waters := open_waters(sim)
+		for cell in sim.reachable_from(stores):
+			var away := Vector2(cell).distance_to(ColonySim.COLONY_CENTER)
+			if away < 8.0 or not SIDES.any(func(side): return waters.any(func(water): return water.has(cell + side))):
+				continue
+			var gap := float(rim(sim, cell)) + away * 0.2
+			if gap < near:
+				near = gap
+				beach = cell
+		if beach.x >= 0:
+			return beach
+	var ways := gates(sim, stores)
+	return Vector2i(-1, -1) if ways.is_empty() else ways[sim.realm.rng.randi_range(0, ways.size() - 1)]
 
-# The path off the map for a raider: back to where they landed, or else to the first
+# The path off the map for a raider: back to where they landed, or else to the nearest
 # other edge they can still walk to. Empty if they are shut in.
 static func way_out(sim: ColonySim, from: Vector2i, landing: Vector2i) -> Array:
-	for start in [landing] + GATES:
-		var gate := sim._nearest_walkable(start)
-		if gate.x < 0:
-			continue
-		var path := sim._find_path(from, gate)
+	var back := sim._nearest_walkable(landing)
+	if back.x >= 0:
+		var path := sim._find_path(from, back)
 		if not path.is_empty():
 			return path
-	return []
+	var ways := gates(sim, from)
+	ways.sort_custom(func(a, b): return _gap(a, Vector2(from)) < _gap(b, Vector2(from)))
+	return [] if ways.is_empty() else sim._find_path(from, ways[0])
 
 static func spawn_raider(sim: ColonySim, f: Dictionary, near: Vector2i) -> void:
 	var spot := sim._nearest_walkable(near)
@@ -210,8 +301,12 @@ static func stores_tile(sim: ColonySim, from: Vector2) -> Vector2i:
 # Dry ground beside the dock, for cargo the stores have no room for.
 static func quay_tile(sim: ColonySim) -> Vector2i:
 	var home := dock(sim)
+	var hearth := sim._nearest_walkable(Vector2i(ColonySim.COLONY_CENTER))
 	if not home.is_empty():
-		var beside := sim._best_adjacent_tile(home, ColonySim.COLONY_CENTER)
-		if beside.x >= 0:
-			return beside
-	return sim._nearest_walkable(Vector2i(ColonySim.COLONY_CENTER))
+		# A dock can close off the ground behind it, so not every side of it will do.
+		var reached := sim.reachable_from(hearth)
+		var beside := sim._adjacent_tiles(Rect2i(home["origin"], home["size"])).filter(func(cell): return reached.has(cell))
+		if not beside.is_empty():
+			beside.sort_custom(func(a, b): return _gap(a, ColonySim.COLONY_CENTER) < _gap(b, ColonySim.COLONY_CENTER))
+			return beside[0]
+	return hearth

@@ -718,7 +718,7 @@ func _daily_colony_business() -> void:
 			_brave_the_water(party)
 	if not _told_about_dock and day >= 2.0 and not sim.has_built("dock"):
 		_told_about_dock = true
-		_tell("A trading boat slows at the river mouth, finds nowhere to tie up, and sails on. A dock would change that.", "story")
+		_tell("A trading boat slows along the shore, finds nowhere to tie up, and sails on. A dock would change that.", "story")
 
 # -----------------------------------------------------------------------------
 # Traders at the colony
