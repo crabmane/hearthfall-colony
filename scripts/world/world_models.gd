@@ -26,6 +26,9 @@ const SOIL_B := Color("#584431")
 const GLASS := Color("#9fb4b0")
 const WARM_GLOW := Color("#f7c765")
 const EMBER := Color("#ee7330")
+const RUNE := Color("#9fd8e8")
+const STEEL := Color("#b9c0bd")
+const LEATHER := Color("#6b4a30")
 const FLAME := Color("#fac04a")
 const WATER := Color("#274b58")
 const PINE_A := Color("#2f4f36")
@@ -116,6 +119,8 @@ static func building_height(key: String) -> float:
 			return 1.5
 		"mine":
 			return 2.1
+		"standing_stones":
+			return 1.4
 	return 1.8
 
 ## Where smoke leaves a building, in the building's own space; null if none.
@@ -267,6 +272,19 @@ static func building(s: HFPartSink, key: String, w: float, d: float, b: Dictiona
 			s.prism(Vector3(0, 0.92, 0), Vector3(w - 0.1, 0.42, d - 0.12), _snowy(THATCH.darkened(0.1), snow))
 			s.rod(Vector3(0.2, 0, d * 0.5 + 0.1), Vector3(0.2, 0.3, d * 0.5 - 0.16), 0.05, BARK_LIGHT)
 			s.rod(Vector3(-0.2, 0, d * 0.5 + 0.1), Vector3(-0.2, 0.3, d * 0.5 - 0.16), 0.05, BARK_LIGHT)
+		"standing_stones":
+			s.cyl(Vector3.ZERO, minf(w, d) * 0.46, 0.05, _snowy(Color("#59684a"), snow, 0.5))
+			for i in 5:
+				var angle := TAU * (float(i) + 0.25) / 5.0
+				var out := Vector3(cos(angle), 0.0, sin(angle))
+				var at := out * minf(w, d) * 0.36
+				var tall := 0.95 + 0.4 * rand(i, 3, 61)
+				s.box(at, Vector3(0.2, tall, 0.34), _snowy(STONE if i % 2 == 0 else STONE_LIGHT, snow, 0.3), -angle)
+				s.box(at + Vector3(0, tall, 0), Vector3(0.15, 0.08, 0.26), _snowy(STONE_DARK, snow, 0.8), -angle)
+				for mark in 3:
+					s.glow_box(at - out * 0.1 + Vector3(0, tall * (0.3 + 0.2 * float(mark)), 0), Vector3(0.03, 0.07, 0.1), RUNE, -angle)
+			s.box(Vector3(0, 0.05, 0), Vector3(0.42, 0.2, 0.42), _snowy(STONE_DARK, snow, 0.4), 0.5)
+			s.glow_ball(Vector3(0, 0.36, 0), Vector3(0.16, 0.16, 0.16), RUNE)
 		"stockpile":
 			s.box(Vector3.ZERO, Vector3(w - 0.12, 0.04, d - 0.12), _snowy(Color("#6a5a42"), snow, 0.4))
 			for sx: float in [-1.0, 1.0]:
@@ -482,18 +500,15 @@ static func colonist(s: HFPartSink, index: int, phase: float, moving: bool, work
 	var pants := PANTS[(index >> 1) % PANTS.size()]
 	var skin := SKIN[(index * 3 + 1) % SKIN.size()]
 	var hair := HAIR[(index * 5 + 2) % HAIR.size()]
-	var swing := sin(phase) * 0.11 if moving else 0.0
-	var bob := absf(sin(phase)) * 0.025 if moving else 0.0
+	var swing := _swing(phase, moving)
+	var bob := _bob(phase, moving)
 	s.rod(Vector3(-0.065, 0.31 + bob, 0), Vector3(-0.065, 0.0, swing), 0.095, pants)
 	s.rod(Vector3(0.065, 0.31 + bob, 0), Vector3(0.065, 0.0, -swing), 0.095, pants)
 	s.box(Vector3(0, 0.28 + bob, 0), Vector3(0.27, 0.31, 0.17), shirt)
 	s.box(Vector3(0, 0.28 + bob, 0), Vector3(0.28, 0.05, 0.18), pants.darkened(0.2))
 	var sleeve := shirt.darkened(0.14)
-	var left_hand := Vector3(-0.185, 0.3 + bob, -swing)
-	var right_hand := Vector3(0.185, 0.3 + bob, swing)
-	if working:
-		right_hand = Vector3(0.13, 0.5 + 0.1 * sin(phase * 2.2) + bob, 0.2)
-		left_hand = Vector3(-0.13, 0.4 + bob, 0.16)
+	var left_hand := _hand(-1.0, phase, moving, working)
+	var right_hand := _hand(1.0, phase, moving, working)
 	s.rod(Vector3(-0.175, 0.57 + bob, 0), left_hand, 0.075, sleeve)
 	s.rod(Vector3(0.175, 0.57 + bob, 0), right_hand, 0.075, sleeve)
 	s.ball(left_hand, Vector3(0.07, 0.07, 0.07), skin)
@@ -511,6 +526,74 @@ static func colonist(s: HFPartSink, index: int, phase: float, moving: bool, work
 			s.ball(head + Vector3(0, 0.06, -0.01), Vector3(0.24, 0.16, 0.24), shirt.darkened(0.3))
 		_:
 			s.ball(head + Vector3(0, 0.05, -0.02), Vector3(0.25, 0.19, 0.25), hair)
+
+static func _bob(phase: float, moving: bool) -> float:
+	return absf(sin(phase)) * 0.025 if moving else 0.0
+
+static func _swing(phase: float, moving: bool) -> float:
+	return sin(phase) * 0.11 if moving else 0.0
+
+## Where a hand is: `side` is -1 for the left and 1 for the right.
+static func _hand(side: float, phase: float, moving: bool, working: bool) -> Vector3:
+	var bob := _bob(phase, moving)
+	if not working:
+		return Vector3(side * 0.185, 0.3 + bob, side * _swing(phase, moving))
+	if side > 0.0:
+		return Vector3(0.13, 0.5 + 0.1 * sin(phase * 2.2) + bob, 0.2)
+	return Vector3(-0.13, 0.4 + bob, 0.16)
+
+## What a colonist's class has them wear and carry, over the plain figure.
+static func class_gear(s: HFPartSink, class_id: String, phase: float, moving: bool, working: bool) -> void:
+	var left := _hand(-1.0, phase, moving, working)
+	var right := _hand(1.0, phase, moving, working)
+	var body := Vector3(0, _bob(phase, moving), 0)
+	var head := body + Vector3(0, 0.71, 0)
+	match class_id:
+		"warrior":
+			s.rod(right + Vector3(0, -0.06, -0.02), right + Vector3(0, 0.06, 0.02), 0.035, LEATHER)
+			s.box(right + Vector3(0, 0.05, 0.02), Vector3(0.13, 0.03, 0.04), STONE_DARK)
+			s.rod(right + Vector3(0, 0.07, 0.02), right + Vector3(0, 0.44, 0.13), 0.045, STEEL)
+			s.box(left + Vector3(-0.06, -0.12, 0.02), Vector3(0.04, 0.3, 0.26), Color("#8a3f2e"))
+			s.box(left + Vector3(-0.085, -0.02, 0.02), Vector3(0.03, 0.1, 0.1), STEEL)
+			s.cyl(head + Vector3(0, 0.05, 0), 0.135, 0.07, STEEL)
+			s.cone(head + Vector3(0, 0.12, 0), 0.13, 0.08, STEEL)
+		"ranger":
+			var grip := left + Vector3(-0.03, 0, 0.05)
+			s.rod(grip, grip + Vector3(0, 0.27, -0.09), 0.035, TIMBER_LIGHT)
+			s.rod(grip, grip + Vector3(0, -0.27, -0.09), 0.035, TIMBER_LIGHT)
+			s.rod(grip + Vector3(0, 0.27, -0.09), grip + Vector3(0, -0.27, -0.09), 0.012, CANVAS)
+			s.rod(body + Vector3(-0.07, 0.3, -0.12), body + Vector3(0.09, 0.6, -0.12), 0.085, LEATHER)
+			for i in 3:
+				s.box(body + Vector3(0.07 + 0.03 * float(i), 0.6, -0.12), Vector3(0.02, 0.09, 0.02), Color("#d8d2c0"))
+			s.cone(head + Vector3(0, 0.02, -0.02), 0.165, 0.2, Color("#4f6b3a"))
+		"artisan":
+			s.box(body + Vector3(0, 0.2, 0.095), Vector3(0.21, 0.34, 0.025), LEATHER)
+			s.box(body + Vector3(0, 0.33, 0.112), Vector3(0.12, 0.07, 0.02), LEATHER.darkened(0.25))
+			s.rod(right + Vector3(0, -0.08, 0), right + Vector3(0, 0.2, 0.05), 0.035, TIMBER_LIGHT)
+			s.box(right + Vector3(0, 0.18, 0.05), Vector3(0.08, 0.08, 0.17), STONE_DARK)
+		"mage":
+			var staff := right + Vector3(0.03, 0, 0.03)
+			s.rod(staff + Vector3(0, -0.28, 0), staff + Vector3(0, 0.46, 0), 0.035, BARK_LIGHT)
+			s.glow_ball(staff + Vector3(0, 0.51, 0), Vector3(0.11, 0.11, 0.11), Color("#c9a8ff"))
+			s.box(body + Vector3(0, 0.12, 0), Vector3(0.29, 0.3, 0.2), Color("#4b3a78"))
+			s.cyl(head + Vector3(0, 0.07, 0), 0.21, 0.025, Color("#4b3a78"))
+			s.cone(head + Vector3(0, 0.09, 0), 0.13, 0.32, Color("#5b4790"))
+		"healer":
+			s.box(body + Vector3(0, 0.14, 0), Vector3(0.29, 0.42, 0.19), Color("#dcd6c0"))
+			s.box(body + Vector3(0, 0.33, 0.1), Vector3(0.06, 0.13, 0.015), Color("#7fae6a"))
+			s.ball(head + Vector3(0, 0.05, -0.03), Vector3(0.27, 0.24, 0.27), Color("#e6e0cc"))
+			s.box(body + Vector3(0.17, 0.2, 0), Vector3(0.08, 0.13, 0.15), LEATHER)
+		"druid":
+			for side: float in [-1.0, 1.0]:
+				var root := head + Vector3(side * 0.07, 0.1, 0)
+				var fork := root + Vector3(side * 0.08, 0.12, 0)
+				s.rod(root, fork, 0.03, Color("#cbb892"))
+				s.rod(fork, fork + Vector3(side * 0.07, 0.08, 0.02), 0.025, Color("#cbb892"))
+				s.rod(fork, fork + Vector3(-side * 0.02, 0.11, 0), 0.025, Color("#cbb892"))
+			s.box(body + Vector3(0, 0.4, -0.02), Vector3(0.36, 0.2, 0.23), Color("#4a6b3a"))
+			var staff := right + Vector3(0.03, 0, 0.03)
+			s.rod(staff + Vector3(0, -0.28, 0), staff + Vector3(0, 0.4, 0), 0.04, BARK)
+			s.ball(staff + Vector3(0, 0.44, 0), Vector3(0.15, 0.13, 0.15), Color("#6fae5a"))
 
 static func animal(s: HFPartSink, key: String, phase: float, moving: bool) -> void:
 	match key:
