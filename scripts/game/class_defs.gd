@@ -62,7 +62,7 @@ const SPELLS := {
 	"firebolt": {
 		"name": "Firebolt", "icon": "coal", "class": "mage", "level": 1, "mana": 14.0, "range": 7.0, "cast": 1.0,
 		"target": "animal", "color": "#ff9a4a", "power": 15.0,
-		"desc": "Hurls fire at an animal.", "hint": "Click an animal to burn it",
+		"desc": "Hurls fire at an animal or raider.", "hint": "Click an animal or raider to burn it",
 	},
 	"quench": {
 		"name": "Quench", "icon": "well", "class": "mage", "level": 2, "mana": 18.0, "range": 9.0, "cast": 1.4,

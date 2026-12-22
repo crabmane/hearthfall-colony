@@ -170,6 +170,11 @@ const BUILDINGS := {
 		"hp": 120, "defense": 4, "vision": 8, "desc": "High ground and a warning bell. Gives early warning of predators.",
 		"build_time": 10.0, "icon": "watchtower",
 	},
+	"dock": {
+		"name": "Dock", "category": "production", "size": [2, 2], "cost": {"wood": 26, "stone": 4},
+		"hp": 110, "desc": "Stands at the water's edge. Trading boats can call, and two boats of your own can tie up.",
+		"build_time": 12.0, "icon": "stockpile", "shore": true,
+	},
 	"campfire": {
 		"name": "Campfire", "category": "shelter", "size": [1, 1], "cost": {"wood": 4, "stone": 3},
 		"hp": 50, "warmth": 8, "light": true, "hidden": true, "custom_sprite": true,

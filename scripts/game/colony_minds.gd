@@ -88,6 +88,8 @@ const MOOD_MEMORIES := {
 	"Hurt while hunting": "got hurt hunting",
 	"Hurt on the job": "got hurt on the job",
 	"Attacked by an animal": "was attacked by an animal",
+	"Attacked by raiders": "was attacked by raiders",
+	"Hurt in the raid": "got hurt in the raid",
 	"A song by the fire": "heard a song by the fire",
 	"A sharp argument": "had a sharp argument",
 	"Touched by solace": "was comforted by a healer's magic",

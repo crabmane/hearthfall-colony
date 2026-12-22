@@ -122,6 +122,8 @@ var _sky_styled_mode: String = ""
 var _sky_return_to_pause: bool = false
 var mind_screen: HFMindScreen
 var _minds_return_to_pause: bool = false
+var realm_overlay: Control
+var realm_screen: HFRealmScreen
 
 func _ready() -> void:
 	theme = HFUI.make_theme()
@@ -154,6 +156,8 @@ func _process(delta: float) -> void:
 			_refresh_sky_overlay()
 		if mind_screen != null and mind_screen.root.visible:
 			mind_screen.refresh()
+		if realm_overlay != null and realm_overlay.visible:
+			realm_screen.refresh()
 	if hover_bar != null:
 		_update_hover_bar()
 
@@ -281,6 +285,9 @@ func handle_escape() -> bool:
 		return true
 	if advisor_overlay.visible:
 		_close_advisor()
+		return true
+	if realm_overlay.visible:
+		_close_realm()
 		return true
 	if help_overlay.visible:
 		_close_help()
@@ -541,6 +548,7 @@ func _build_left_rail() -> void:
 		["spells", "herbs", "SPELLS"],
 		["people", "colonist_00", "PEOPLE"],
 		["work", "tools", "WORK"],
+		["world", "stockpile", "WORLD"],
 		["advisor", "seeds", "ADVISOR"],
 		["log", "cloth", "LOG"],
 		["help", "seeds", "HELP"],
@@ -1549,6 +1557,17 @@ func _build_building_detail() -> void:
 		var station_label := HFUI.label(_station_description(str(b["key"])), 10, HFUI.MUTED)
 		station_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		station_section.add_child(station_label)
+	if str(b["key"]) == "dock" and bool(b.get("built", false)):
+		var dock_section := _inspector_section("Boats")
+		var dock_label := HFUI.label("Trading boats tie up here, and your own boats sail from here.", 10, HFUI.MUTED)
+		dock_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dock_section.add_child(dock_label)
+		var boats_button := HFUI.button("BOATS AND VOYAGES", 0, 10)
+		boats_button.custom_minimum_size.y = 30
+		boats_button.pressed.connect(func():
+			_open_realm()
+			realm_screen.show_tab("boats"))
+		dock_section.add_child(boats_button)
 	if float(b.get("burning", 0.0)) > 0.0:
 		var fire_section := _inspector_section("Fire")
 		var fire_label := HFUI.label("The structure is burning. Firefighters are responding.", 10, Color("#e8a094"))
@@ -1798,6 +1817,7 @@ func _build_overlays() -> void:
 	mind_screen = HFMindScreen.new(_make_overlay(720, 0, 0.8), _close_minds)
 	mind_screen.build_offer(game_ui, _open_minds)
 	_build_advisor_overlay()
+	_build_realm_overlay()
 	_build_confirm_overlay()
 	_build_game_over_overlay()
 
@@ -1824,6 +1844,28 @@ func _make_overlay(width: float, height: float, dim_alpha: float = 0.72) -> Dict
 	body.add_theme_constant_override("separation", 8)
 	panel.add_child(body)
 	return {"root": root, "panel": panel, "body": body}
+
+func _build_realm_overlay() -> void:
+	var shell := _make_overlay(1140, 0, 0.72)
+	realm_overlay = shell["root"]
+	realm_screen = HFRealmScreen.new()
+	shell["body"].add_child(realm_screen)
+	realm_screen.closed.connect(_close_realm)
+
+func _open_realm() -> void:
+	realm_screen.open(sim)
+	realm_overlay.visible = true
+	realm_overlay.move_to_front()
+	_set_rail_active("world")
+
+## Opens the trading table with the visitor clicked in the world.
+func show_visitor(visit_id: int) -> void:
+	_open_realm()
+	realm_screen.show_visit(visit_id)
+
+func _close_realm() -> void:
+	realm_overlay.visible = false
+	_set_rail_active("")
 
 func _build_work_overlay() -> void:
 	var shell := _make_overlay(1120, 620, 0.72)
@@ -1973,6 +2015,7 @@ func _build_help_overlay() -> void:
 	_add_help_card(columns, "A LIVING WORLD", [
 		["Time and weather", "The sky keeps your computer's time and season, and can match your real weather too. REAL SKY in the menu changes that, or brings back eight-day seasons. Temperature, rain, snow, storms, and heat affect crops, travel, mood, and fire."],
 		["Injury and illness", "Cold, poor hygiene, raw food, accidents, and predators cause harm. Clinics turn herbs and medicine into recovery."],
+		["Neighbors", "Factions trade, war, and raid beyond your map. WORLD shows them. Build a dock at the water for trading boats and boats of your own."],
 		["Wildlife", "Deer and rabbits can be hunted. Wolves and bears fight back. Hunters with combat skill are safer."],
 		["Stories write themselves", "Relationships grow or sour. Deaths are remembered. The log records the small moments that make a colony."],
 	])
@@ -3003,7 +3046,7 @@ func _populate_game_over(summary: Dictionary) -> void:
 	buttons.add_child(title_button)
 
 func _close_all_overlays() -> void:
-	for overlay in [work_overlay, help_overlay, pause_overlay, confirm_overlay, game_over_overlay, cloud_overlay, advisor_overlay, sky_overlay]:
+	for overlay in [work_overlay, help_overlay, pause_overlay, confirm_overlay, game_over_overlay, cloud_overlay, advisor_overlay, sky_overlay, realm_overlay]:
 		if overlay != null:
 			overlay.visible = false
 	if mind_screen != null:
@@ -3062,6 +3105,11 @@ func _on_rail_pressed(name: String) -> void:
 				_close_work()
 			else:
 				_open_work()
+		"world":
+			if realm_overlay.visible:
+				_close_realm()
+			else:
+				_open_realm()
 		"advisor":
 			if advisor_overlay.visible:
 				_close_advisor()
@@ -3137,6 +3185,8 @@ func _refresh_game() -> void:
 	clock_label.text = "%s · %s" % [sim.time_string(), sim.day_phase()]
 	weather_label.text = "%s · %s" % [sim.temperature_text(), sim.weather_name()]
 	weather_label.add_theme_color_override("font_color", Color("#9ec2d0") if sim.temperature < 4.0 else HFUI.MUTED)
+	var waiting := sim.realm.waiting_count()
+	rail_buttons["world"].text = "WORLD" if waiting == 0 else "WORLD (%d)" % waiting
 	_refresh_speed_buttons()
 	_refresh_objectives()
 	_refresh_orders()

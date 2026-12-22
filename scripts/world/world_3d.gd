@@ -108,6 +108,7 @@ var _terrain_stamp: int = -1
 var _nature_stamp: int = -1
 var _building_stamp: int = -1
 var _motion: Dictionary = {}
+var _realm_layer := HFRealmLayer.new()
 var _land_verts := PackedVector3Array()
 var _land_normals := PackedVector3Array()
 var _land_colors := PackedColorArray()
@@ -326,7 +327,7 @@ func camera_distance() -> float:
 ## What the cursor points at. Standing things are hit where they stand, not
 ## where the ground behind them is, so a tree is picked by its canopy.
 func pick(canvas_pos: Vector2, mode: String = "") -> Dictionary:
-	var result := {"tile": Vector2i(-1, -1), "colonist_id": -1, "animal_id": -1, "building_id": -1}
+	var result := {"tile": Vector2i(-1, -1), "colonist_id": -1, "animal_id": -1, "building_id": -1, "visit_id": -1}
 	if sim == null or sim.tiles.is_empty():
 		return result
 	var top: Variant = ground_point(canvas_pos, PICK_CEILING)
@@ -405,6 +406,13 @@ func pick(canvas_pos: Vector2, mode: String = "") -> Dictionary:
 		var grazing := sim.animal_at_tile(ground_tile)
 		if not grazing.is_empty():
 			result["animal_id"] = int(grazing["id"])
+	reach = nearest + 0.6
+	for v in sim.realm.visits:
+		var pos := Vector2(v["pos"])
+		var along := _ray_reach(from, to, Vector3(pos.x, 0.1, pos.y), Vector3(pos.x, 0.9, pos.y), 0.6 if bool(v["water"]) else 0.45)
+		if along >= 0.0 and along < reach:
+			reach = along
+			result["visit_id"] = int(v["id"])
 	return result
 
 ## How far along the sight line it passes within `radius` of a standing body,
@@ -656,7 +664,7 @@ func _build_buildings(snow: float, lit_windows: bool) -> void:
 			sink.tint = Color(0.84, 0.9, 1.0, 0.42)
 		elif float(b.get("burning", 0.0)) > 0.0:
 			sink.tint = Color(1.0, 0.62, 0.45)
-		sink.place(Vector3(origin.x + size.x * 0.5, 0.0, origin.y + size.y * 0.5))
+		sink.place(Vector3(origin.x + size.x * 0.5, 0.0, origin.y + size.y * 0.5), _facing(str(b["key"]), origin, size))
 		HFModels.building(sink, str(b["key"]), float(size.x), float(size.y), b, lit_windows and built, snow, _gate_runs_along_x(origin))
 		if not built:
 			_outline(_building_glow, Rect2(Vector2(origin), Vector2(size)), 0.03, AMBER, 0.05)
@@ -669,6 +677,13 @@ func _is_barrier(tile: Vector2i) -> bool:
 		return false
 	var b := sim.building_at(tile)
 	return not b.is_empty() and str(b.get("key", "")) in ["wall", "gate", "watchtower"]
+
+## A dock turns to the water; everything else stands square.
+func _facing(key: String, origin: Vector2i, size: Vector2i) -> float:
+	if key != "dock":
+		return 0.0
+	var side := HFRealmShore.water_side(sim, Rect2i(origin, size))
+	return atan2(float(side.x), float(side.y))
 
 ## A gate lines up with the wall it sits in.
 func _gate_runs_along_x(origin: Vector2i) -> bool:
@@ -796,6 +811,9 @@ func _draw_actors(delta: float) -> void:
 		var pos := Vector2(animal["pos"])
 		var motion := _motion_for("a%d" % int(animal["id"]), pos, delta)
 		sink.place(Vector3(pos.x, 0.0, pos.y), float(motion["yaw"]))
+		if bool(animal.get("raider", false)):
+			_draw_raider(animal, motion)
+			continue
 		HFModels.animal(sink, str(animal.get("key", "rabbit")), float(motion["phase"]) if float(motion["moving"]) > 0.0 else anim_time * 3.0, float(motion["moving"]) > 0.0)
 	for b in sim.buildings:
 		if not bool(b.get("built", false)):
@@ -819,12 +837,21 @@ func _draw_actors(delta: float) -> void:
 				var spot := Vector3((float(i) - 1.0) * size.x * 0.28, roof, (HFModels.rand(id, i, 41) - 0.5) * size.y * 0.5)
 				HFModels.flames(sink, spot, 1.3 + burning * 0.012, anim_time * 1.2 + float(i) * 1.9)
 			HFModels.smoke(_ghost_sink, Vector3(0.0, roof + 0.4, 0.0), anim_time * 1.4, id + 7, 1.0)
+	_realm_layer.draw(self, sim, sink, delta)
 	_draw_spells()
 	_draw_selection()
 	_draw_tool()
 	_actors.commit()
 	_actor_glow.commit()
 	_ghosts.commit()
+
+func _draw_raider(raider: Dictionary, motion: Dictionary) -> void:
+	var id := int(raider["id"])
+	var moving := float(motion["moving"]) > 0.0
+	var foe := sim.colonist_by_id(int(raider.get("target_id", -1)))
+	var fighting := not moving and not foe.is_empty() and Vector2(foe["pos"]).distance_to(Vector2(raider["pos"])) < 1.6
+	var phase := float(motion["phase"]) if moving else anim_time * (5.0 if fighting else 2.0) + float(id)
+	HFRealmModels.raider(_actor_sink, id, sim.realm.color_of(sim.realm.faction(int(raider["faction"]))), phase, moving, fighting, not raider.get("loot", {}).is_empty())
 
 ## Motes that circle and climb around a colonist who is casting.
 func _draw_casting(feet: Vector3, color: Color) -> void:
@@ -908,7 +935,7 @@ func _draw_tool() -> void:
 		_outline(_actor_glow, rect, 0.035, color, 0.06)
 		_corners(rect, AMBER_LIGHT if valid else Color("#ff9a86"))
 		_ghost_sink.tint = Color(1.0, 1.0, 1.0, 0.5) if valid else Color(1.0, 0.6, 0.55, 0.5)
-		_ghost_sink.place(Vector3(origin.x + size.x * 0.5, 0.0, origin.y + size.y * 0.5))
+		_ghost_sink.place(Vector3(origin.x + size.x * 0.5, 0.0, origin.y + size.y * 0.5), _facing(build_key, origin, size))
 		HFModels.building(_ghost_sink, build_key, float(size.x), float(size.y), {"built": true, "id": 0}, false, 0.0, _gate_runs_along_x(origin))
 		_ghost_sink.tint = Color.WHITE
 	elif tool_mode == "gather":

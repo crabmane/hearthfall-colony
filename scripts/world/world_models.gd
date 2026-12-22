@@ -81,6 +81,8 @@ static func object_height(key: String) -> float:
 ## How much room each animal takes up, nose towards +Z, for clicking on it.
 static func animal_size(key: String) -> Vector3:
 	match key:
+		"raider":
+			return Vector3(0.44, 0.98, 0.36)
 		"deer_stag":
 			return Vector3(0.54, 1.35, 1.02)
 		"deer_doe":
@@ -103,6 +105,8 @@ static func animal_size(key: String) -> Vector3:
 
 static func building_height(key: String) -> float:
 	match key:
+		"dock":
+			return 1.2
 		"farm_plot", "stockpile":
 			return 0.2
 		"campfire":
@@ -296,6 +300,8 @@ static func building(s: HFPartSink, key: String, w: float, d: float, b: Dictiona
 			s.box(Vector3(w * 0.5 - 0.42, 0.04, -d * 0.5 + 0.36), Vector3(0.34, 0.22, 0.26), STONE, 0.2)
 			s.box(Vector3(w * 0.5 - 0.3, 0.26, -d * 0.5 + 0.34), Vector3(0.24, 0.18, 0.22), STONE_LIGHT, -0.3)
 			s.box(Vector3(w * 0.5 - 0.4, 0.04, d * 0.5 - 0.4), Vector3(0.34, 0.3, 0.34), PLANK, 0.15)
+		"dock":
+			HFRealmModels.dock(s, w, d, dark, snow)
 		"farm_plot":
 			_farm(s, w, d, b, snow)
 		"well":
