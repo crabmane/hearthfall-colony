@@ -150,6 +150,11 @@ const BUILDINGS := {
 		"hp": 80, "station": "study", "desc": "Maps, ledgers, and a lantern. Study unlocks better tools, farming, and medicine.",
 		"build_time": 10.0, "icon": "research_desk",
 	},
+	"standing_stones": {
+		"name": "Standing Stones", "category": "care", "size": [2, 2], "cost": {"stone": 16, "herbs": 2},
+		"hp": 150, "mana": 2.0, "desc": "A ring of old stones that hums at dusk. Mana returns twice as fast to casters nearby.",
+		"build_time": 10.0, "icon": "stone_outcrop",
+	},
 	"wall": {
 		"name": "Palisade", "category": "defense", "size": [1, 1], "cost": {"wood": 5},
 		"hp": 160, "defense": 2, "desc": "A sharpened timber wall. Predators must go around it.",

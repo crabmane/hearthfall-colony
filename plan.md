@@ -15,6 +15,8 @@ Approved production choices: Standard effort, original AI-generated 2D pixel art
 ## Simulation ownership
 - `scripts/game/colony_sim.gd` owns time, map generation, pathfinding, resources, construction, jobs, needs, moods, relationships, health, environment, weather, seasons, fire, wildlife, events, and save snapshots.
 - `scripts/game/defs.gd` owns all authored resource, building, trait, crop, weather, and job definitions.
+- `scripts/game/class_defs.gd` owns the colonist classes and spells: what each class is good at, its colors, levels, mana, and what each spell needs and does.
+- `scripts/game/colony_magic.gd` owns casting: mana, player orders, casters acting alone, and what a landed spell changes in the colony.
 - `autoload/real_world.gd` owns the real sky: this computer's clock and calendar, the location and weather lookups, and the player's Real Sky settings. A colony reads it through `sky_source`; with none set it keeps its own time and weather.
 - `scripts/world/world_3d.gd` owns the 3D world: terrain, models, selection, build ghosts, colonists, animals, piles, fire, sun and night lighting, the orbit camera, and picking. `scripts/world/world_models.gd` holds the low-poly models, and `scripts/world/world_overlay.gd` draws the flat labels over them.
 - `scripts/ui/colony_hud.gd` owns resource HUD, clock, build drawer, order tools, colonist inspector, work priority matrix, alerts, log, objectives, toasts, and pause/help screens.
