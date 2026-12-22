@@ -68,7 +68,7 @@ func _check_title_screen() -> bool:
 	var sky := _button(_hud.title_screen, "REAL SKY")
 	_check(minds.global_position.y == sky.global_position.y and minds.global_position.x >= sky.get_global_rect().end.x,
 		"the title screen's AI colonists button sits beside Real Sky")
-	_check(minds.get_global_rect().end.x <= _button(_hud.title_screen, "HOW TO PLAY").get_global_rect().end.x + 0.5,
+	_check(minds.get_global_rect().end.x <= _button(_hud.title_screen, "BEGIN A NEW COLONY").get_global_rect().end.x + 0.5,
 		"the three buttons fit the width of the column")
 	_press(_hud.title_screen, "AI COLONISTS")
 	_check(_screen().visible, "the title screen opens the setup screen")

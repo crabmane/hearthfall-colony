@@ -1,0 +1,14 @@
+HEARTHFALL COLONY FOR MAC
+
+1. Unpack the zip file and move Hearthfall Colony to Applications.
+2. Open it. macOS says it cannot check the app, because the game is not
+   notarized by Apple. Close that message.
+3. Open System Settings, choose Privacy & Security, scroll down and click
+   Open Anyway. Then choose Open. You only do this once.
+
+F11 or Control+Command+F switches full screen on and off.
+The colony is saved at dawn and when you close the game, in
+~/Library/Application Support/Godot/app_userdata/Hearthfall Colony
+
+The game runs on Apple silicon with macOS 13 or later, and on Intel Macs with
+macOS 11 or later.

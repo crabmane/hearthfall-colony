@@ -1,0 +1,91 @@
+# Builds the desktop game, then plays each build on the system it is for.
+# The downloads are under "Artifacts" on the page of a finished run.
+# docs/desktop-builds.md explains the parts.
+name: Desktop builds
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get Godot and its export templates
+        env:
+          RELEASE: https://github.com/godotengine/godot/releases/download/4.7.2-stable
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 "$RELEASE/Godot_v4.7.2-stable_linux.x86_64.zip"
+          curl -fsSLO --retry 3 "$RELEASE/Godot_v4.7.2-stable_export_templates.tpz"
+          sha512sum --check <<'SUMS'
+          9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65  Godot_v4.7.2-stable_linux.x86_64.zip
+          ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079  Godot_v4.7.2-stable_export_templates.tpz
+          SUMS
+          unzip -q Godot_v4.7.2-stable_linux.x86_64.zip
+          templates="$HOME/.local/share/godot/export_templates/4.7.2.stable"
+          mkdir -p "$templates"
+          unzip -q -j Godot_v4.7.2-stable_export_templates.tpz \
+            templates/{version.txt,windows_release_x86_64.exe,linux_release.x86_64,linux_release.arm64,macos.zip} -d "$templates"
+          echo "GODOT=$RUNNER_TEMP/Godot_v4.7.2-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - run: tools/build_desktop.sh
+      - uses: actions/upload-artifact@v7
+        with: { path: builds/release/HearthfallColony-windows.zip, archive: false }
+      - uses: actions/upload-artifact@v7
+        with: { path: builds/release/HearthfallColony-linux.tar.gz, archive: false }
+      - uses: actions/upload-artifact@v7
+        with: { path: builds/release/HearthfallColony-linux-arm64.tar.gz, archive: false }
+      - uses: actions/upload-artifact@v7
+        with: { path: builds/release/HearthfallColony-macos.zip, archive: false }
+
+  play:
+    name: Play on ${{ matrix.system }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Windows, runner: windows-2025, file: HearthfallColony-windows.zip }
+          - { system: Linux, runner: ubuntu-24.04, file: HearthfallColony-linux.tar.gz }
+          - { system: ARM Linux, runner: ubuntu-24.04-arm, file: HearthfallColony-linux-arm64.tar.gz }
+          - { system: Apple silicon Mac, runner: macos-15, file: HearthfallColony-macos.zip }
+          - { system: Intel Mac, runner: macos-15-intel, file: HearthfallColony-macos.zip }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v8
+        with: { name: "${{ matrix.file }}", skip-decompress: true }
+      - name: Open a screen
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openbox wmctrl libgl1 libgl1-mesa-dri libxcursor1 libxinerama1 libxrandr2 libxi6 libxkbcommon0
+          Xvfb :9 -screen 0 1920x1080x24 &
+          sleep 2
+          DISPLAY=:9 openbox &
+          echo "DISPLAY=:9" >> "$GITHUB_ENV"
+      # The time in the game has to follow, and here a wrong half hour shows too.
+      - name: Move the machine to India's time zone
+        shell: bash
+        run: if [ "$RUNNER_OS" = Windows ]; then tzutil //s "India Standard Time"; else echo "TZ=Asia/Kolkata" >> "$GITHUB_ENV"; fi
+      - run: node tools/desktop_check.mjs ${{ matrix.file }} pictures --weather
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures from ${{ matrix.system }}
+          path: pictures
