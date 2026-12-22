@@ -392,7 +392,9 @@ func pick(canvas_pos: Vector2, mode: String = "") -> Dictionary:
 	reach = nearest + 0.4
 	for animal in sim.animals:
 		var pos := Vector2(animal["pos"])
-		var along := _ray_reach(from, to, Vector3(pos.x, 0.1, pos.y), Vector3(pos.x, 0.55, pos.y), 0.4)
+		# Anywhere near its middle will do, and so will a head or a tail that sticks out further.
+		var radius := INF if _crosses_animal(animal, from, to) else 0.4
+		var along := _ray_reach(from, to, Vector3(pos.x, 0.1, pos.y), Vector3(pos.x, 0.55, pos.y), radius)
 		if along >= 0.0 and along < reach:
 			reach = along
 			result["animal_id"] = int(animal["id"])
@@ -409,6 +411,18 @@ func _ray_reach(from: Vector3, to: Vector3, foot: Vector3, head: Vector3, radius
 	if points.size() < 2 or points[0].distance_to(points[1]) > radius:
 		return -1.0
 	return from.distance_to(points[0])
+
+## Whether the sight line crosses the animal where it is drawn, turned the way
+## it faces.
+func _crosses_animal(animal: Dictionary, from: Vector3, to: Vector3) -> bool:
+	var motion: Dictionary = _motion.get("a%d" % int(animal["id"]), {})
+	if motion.is_empty():
+		return false
+	var pos := Vector2(animal["pos"])
+	var to_animal := Transform3D(Basis(Vector3.UP, float(motion["yaw"])), Vector3(pos.x, 0.0, pos.y)).affine_inverse()
+	var size := HFModels.animal_size(str(animal.get("key", "rabbit")))
+	var body := AABB(Vector3(-size.x * 0.5, 0.0, -size.z * 0.5), size).grow(0.05)
+	return body.intersects_segment(to_animal * from, to_animal * to) != null
 
 func _in_bounds(tile: Vector2i) -> bool:
 	return sim != null and tile.x >= 0 and tile.y >= 0 and tile.x < sim.map_w and tile.y < sim.map_h

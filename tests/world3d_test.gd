@@ -99,6 +99,7 @@ func _run() -> void:
 	_check(world.darkness() < 0.2, "it is light at noon")
 
 	await _check_input(main, sim, world)
+	await _check_animals(sim, world)
 
 	if _failures == 0:
 		print("WORLD3D_OK")
@@ -266,3 +267,77 @@ func _check_input(main, sim: ColonySim, world: HearthfallWorld3D) -> void:
 		await process_frame
 		await process_frame
 		_check(world._goal_target.is_equal_approx(stopped), "letting go of %s stops the view" % held[2])
+
+# -----------------------------------------------------------------------------
+# Animals
+# -----------------------------------------------------------------------------
+
+## Wherever an animal is drawn, a click finds it: head, antlers and tail too,
+## whichever way it faces and however low the camera is.
+func _check_animals(sim: ColonySim, world: HearthfallWorld3D) -> void:
+	# An open field, so that nothing stands in front of the animal.
+	for row: Array in sim.tiles:
+		for tile: Dictionary in row:
+			tile["object"] = ""
+			tile["building_id"] = -1
+	var batch := HFPartBatch.new()
+	var sink := HFPartSink.new(batch)
+	for key: String in HFDefs.ANIMALS:
+		var size := HFModels.animal_size(key)
+		var room := AABB(Vector3(-size.x * 0.5, 0.0, -size.z * 0.5), size).grow(0.04)
+		for step in 9:
+			batch.begin()
+			sink.place(Vector3.ZERO)
+			HFModels.animal(sink, key, TAU * step / 8.0, step > 0)
+			for part in _parts(batch):
+				_check(room.encloses(part * AABB(Vector3.ONE * -0.5, Vector3.ONE)), "the %s fits the size it is given, at step %d" % [key, step])
+
+		sim.animals.clear()
+		var animal: Dictionary = sim._spawn_animal(key, Vector2i(sim.map_w / 2, sim.map_h / 2))
+		var id := int(animal["id"])
+		var pos := Vector2(animal["pos"])
+		for pitch: float in [HearthfallWorld3D.MIN_PITCH, HearthfallWorld3D.DEFAULT_PITCH, HearthfallWorld3D.MAX_PITCH]:
+			for turn in 8:
+				world.set_view(TAU * turn / 8.0, pitch, 14.0)
+				world.focus_on(pos, true)
+				await process_frame
+				var label := "%s seen from yaw %.2f pitch %.2f" % [key, TAU * turn / 8.0, pitch]
+				batch.begin()
+				sink.place(Vector3(pos.x, 0.0, pos.y), float(world._motion["a%d" % id]["yaw"]))
+				HFModels.animal(sink, key, 0.0, false)
+				var missed := 0
+				for part in _parts(batch):
+					if int(world.pick(world.world_to_canvas(part.origin))["animal_id"]) != id:
+						missed += 1
+				_check(missed == 0, "every part of the %s can be clicked (%d cannot)" % [label, missed])
+				# A near miss counts, so a small animal is no harder to click than
+				# a big one, but the ground well to its left and right does not.
+				var aside: Vector3 = world.camera.global_transform.basis.x
+				for side: float in [-1.0, 1.0]:
+					var near := world.world_to_canvas(Vector3(pos.x, 0.3, pos.y) + aside * side * 0.3)
+					_check(int(world.pick(near)["animal_id"]) == id, "a click close by the %s finds it" % label)
+					var beside := world.world_to_canvas(Vector3(pos.x, 0.0, pos.y) + aside * side * 1.3)
+					_check(int(world.pick(beside)["animal_id"]) == -1, "the ground beside the %s is not the animal" % label)
+	batch.free()
+
+	# A tree in front of an animal hides it, and a boulder only hides its legs.
+	sim.animals.clear()
+	var stag: Dictionary = sim._spawn_animal("deer_stag", Vector2i(sim.map_w / 2, sim.map_h / 2))
+	var stands := Vector2(stag["pos"])
+	world.set_view(0.0, HearthfallWorld3D.MIN_PITCH, 14.0)
+	world.focus_on(stands, true)
+	await process_frame
+	var in_front: Dictionary = sim.tiles[int(stands.y) + 1][int(stands.x)]
+	var chest := world.world_to_canvas(Vector3(stands.x, 0.55, stands.y))
+	in_front["object"] = "pine"
+	_check(int(world.pick(chest)["animal_id"]) == -1, "an animal behind a tree is not clicked through it")
+	in_front["object"] = "boulder"
+	_check(int(world.pick(world.world_to_canvas(Vector3(stands.x, 1.2, stands.y)))["animal_id"]) == int(stag["id"]), "the head of an animal is clicked over a boulder")
+
+## Where each part drawn into `batch` is.
+func _parts(batch: HFPartBatch) -> Array[Transform3D]:
+	var parts: Array[Transform3D] = []
+	for shape: Array in batch._xforms:
+		for part: Transform3D in shape:
+			parts.append(part)
+	return parts
