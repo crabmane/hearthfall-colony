@@ -39,6 +39,7 @@ SaveStore="*res://autoload/save_store.gd"
 I18n="*res://autoload/i18n.gd"
 TuningStore="*res://autoload/tuning_store.gd"
 AudioDirector="*res://autoload/audio_director.gd"
+RealWorld="*res://autoload/real_world.gd"
 
 [display]
 

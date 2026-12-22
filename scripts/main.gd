@@ -105,19 +105,23 @@ func _connect_hud() -> void:
 # Game lifecycle
 # -----------------------------------------------------------------------------
 
-func _start_new_colony() -> void:
+## A colony the player plays lives under the real sky (see RealWorld).
+func _new_sim() -> ColonySim:
 	var new_sim := ColonySim.new()
 	new_sim.name = "ColonySimulation"
+	new_sim.sky_source = RealWorld
 	add_child(new_sim)
+	return new_sim
+
+func _start_new_colony() -> void:
+	var new_sim := _new_sim()
 	new_sim.new_colony(0)
 	_activate_sim(new_sim)
 	hud.toast("Six survivors light the first hearth. Keep them alive.")
 	_center_camera()
 
 func _continue_colony() -> void:
-	var new_sim := ColonySim.new()
-	new_sim.name = "ColonySimulation"
-	add_child(new_sim)
+	var new_sim := _new_sim()
 	if new_sim.load_game(new_sim.latest_save_path()):
 		_activate_sim(new_sim)
 		hud.toast("Colony restored from the last save.")
@@ -208,7 +212,7 @@ func _on_sim_alert(alert: Dictionary) -> void:
 		str(alert.get("severity", "warning")),
 		title,
 		text,
-		{"day": sim.absolute_day, "clock": sim.time_string()}
+		{"day": sim.absolute_day, "clock": sim.colony_time_string()}
 	)
 
 func _on_cloud_autosave() -> void:
@@ -219,9 +223,7 @@ func _on_cloud_load_ready(data: String) -> void:
 	var target := sim
 	var created := false
 	if target == null or not is_instance_valid(target):
-		target = ColonySim.new()
-		target.name = "ColonySimulation"
-		add_child(target)
+		target = _new_sim()
 		created = true
 	if target.deserialize_state(data):
 		_activate_sim(target)
@@ -390,7 +392,7 @@ func _handle_key(event: InputEventKey) -> void:
 				world.reset_view()
 
 func _modal_open() -> bool:
-	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible
+	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible or hud.sky_overlay.visible
 
 ## Acts on what the cursor pointed at; `hit` comes from the world's pick().
 func _handle_world_click(hit: Dictionary) -> void:

@@ -14,6 +14,22 @@ const AUTOSAVE_PATH := "user://hearthfall_autosave.json"
 const GAME_MIN_PER_SECOND := 6.0
 const BASE_STORAGE := 90.0
 const COLONY_CENTER := Vector2(23.0, 16.0)
+## A live weather report is held to the range the colony's rules were built for.
+const LIVE_TEMP_MIN := -20.0
+const LIVE_TEMP_MAX := 38.0
+## A real night lasts the whole play session, so night wolves come this much
+## less often per check. Over a full night that matches the old 10-hour nights.
+const REAL_NIGHT_WOLF_SHARE := 10.0 / 24.0
+## A real winter lasts for months of colony days and stored food spoils, so
+## under the real sky cold and snow slow the fields to this share of a fair
+## day's growth and no further.
+const REAL_SKY_MIN_CROP_FACTOR := 0.5
+## A live dry spell lasts the whole play session and no rain is coming to put
+## a fire out, so under a live report the hearths spark this much less often
+## in dry weather. That matches how often they catch in dry weather over the
+## colony's own year.
+const REAL_SKY_FIRE_SHARE := 0.55
+const MONTH_NAMES: Array[String] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 var rng := RandomNumberGenerator.new()
 var world_seed: int = 1
@@ -41,6 +57,24 @@ var weather_timer: float = 240.0
 var temperature: float = 14.0
 var temp_modifier: float = 0.0
 var temp_modifier_until: float = 0.0
+## Optional link to the real world: the RealWorld autoload in the game, a fake
+## in tests. With none set the colony keeps its own sky, exactly as before.
+var sky_source: Object = null
+## True while the sky (hour, minute, season) follows the real world.
+var sky_real: bool = false
+## True while weather and temperature come from a live weather report.
+var sky_live_weather: bool = false
+var sky_month: int = 1
+var sky_day_of_month: int = 1
+var sky_place: String = ""
+## The temperature as reported. `temperature` holds it within LIVE_TEMP_MIN/MAX.
+var sky_true_temperature: float = 0.0
+## The colony's own clock. Colonists eat, work and sleep by it at the usual
+## quick pace, whatever the sky is doing.
+var colony_hour: int = 7
+var colony_minute: int = 0
+var _sky_weather_settled: bool = false
+var _sky_was_real: bool = false
 var research_index: int = 0
 var research_progress: float = 0.0
 var event_log: Array = []
@@ -103,6 +137,8 @@ func new_colony(seed_value: int = 0) -> void:
 	temp_modifier_until = 0.0
 	last_daily_event_day = 0
 	last_autosave_day = 1
+	_sky_weather_settled = false
+	_sky_was_real = false
 	job_scan_timer = 0.0
 	flavor_timer = 260.0
 	pending_fire_check = 0.0
@@ -120,6 +156,10 @@ func new_colony(seed_value: int = 0) -> void:
 	_spawn_initial_wildlife()
 	_ensure_objectives()
 	_choose_weather(true)
+	if sky_source != null:
+		# Let a live weather report replace the opening weather without fuss.
+		_sky_weather_settled = false
+		_sync_calendar()
 	_log("The first hearth is lit at the edge of the pines.", "story")
 	_alert("The colony is founded", "Six survivors have claimed this clearing. Keep them fed, warm, and hopeful.", "info", 360.0)
 	_scan_jobs()
@@ -127,7 +167,12 @@ func new_colony(seed_value: int = 0) -> void:
 	objectives_changed.emit(objectives.duplicate(true))
 
 func _process(delta: float) -> void:
-	if not active or game_over or speed <= 0:
+	if not active or game_over:
+		return
+	if speed <= 0:
+		# A paused colony still sits under a moving sky.
+		if sky_source != null:
+			_sync_calendar()
 		return
 	var scaled_delta := delta * float(speed)
 	var game_minutes := delta * float(speed) * GAME_MIN_PER_SECOND
@@ -157,12 +202,51 @@ func _sync_calendar() -> void:
 	season_index = int(floor(float(absolute_day - 1) / float(HFDefs.DAYS_PER_SEASON))) % 4
 	year = int(floor(float(absolute_day - 1) / float(HFDefs.DAYS_PER_SEASON * 4.0))) + 1
 	var within_day := fmod(total, 1440.0)
-	hour = int(floor(within_day / 60.0)) % 24
-	minute = int(floor(fmod(within_day, 60.0)))
+	colony_hour = int(floor(within_day / 60.0)) % 24
+	colony_minute = int(floor(fmod(within_day, 60.0)))
+	hour = colony_hour
+	minute = colony_minute
+	_sync_sky()
 	temperature = current_temperature()
 	stats["days"] = absolute_day
 
+## Lets the real world, when one is linked and switched on, set the sky: the
+## hour, the season and, with a live report, the weather.
+func _sync_sky() -> void:
+	var snapshot: Dictionary = {}
+	if sky_source != null and is_instance_valid(sky_source) and sky_source.has_method("sky_snapshot"):
+		var raw: Variant = sky_source.call("sky_snapshot")
+		if raw is Dictionary:
+			snapshot = raw
+	sky_real = bool(snapshot.get("real", false))
+	sky_live_weather = false
+	if sky_real:
+		hour = clampi(int(snapshot.get("hour", hour)), 0, 23)
+		minute = clampi(int(snapshot.get("minute", minute)), 0, 59)
+		season_index = clampi(int(snapshot.get("season", season_index)), 0, 3)
+		sky_month = clampi(int(snapshot.get("month", 1)), 1, 12)
+		sky_day_of_month = clampi(int(snapshot.get("day", 1)), 1, 31)
+		sky_place = str(snapshot.get("place", ""))
+		var live := str(snapshot.get("weather", ""))
+		if HFDefs.WEATHER.has(live):
+			sky_live_weather = true
+			sky_true_temperature = float(snapshot.get("temperature", 0.0))
+			if live != weather:
+				weather = live
+				# The first report after a new or loaded colony arrives quietly.
+				if _sky_weather_settled:
+					_announce_weather()
+			_sky_weather_settled = true
+	if sky_real != _sky_was_real:
+		_sky_was_real = sky_real
+		# The season just changed under the colony: let weather that does not
+		# belong to it turn at the next chance.
+		if not sky_live_weather and not (weather in HFDefs.WEATHER_BY_SEASON.get(season_index, [])):
+			weather_timer = 0.0
+
 func current_temperature() -> float:
+	if sky_live_weather:
+		return clampf(sky_true_temperature, LIVE_TEMP_MIN, LIVE_TEMP_MAX)
 	var hour_float := float(hour) + float(minute) / 60.0
 	var daily_swing := sin((hour_float - 8.0) / 24.0 * TAU) * 6.0
 	var weather_def: Dictionary = HFDefs.WEATHER.get(weather, {})
@@ -174,7 +258,12 @@ func time_string() -> String:
 	return "%02d:%02d" % [hour, minute]
 
 func date_string() -> String:
+	if sky_real:
+		return "%s · %s %d" % [HFDefs.SEASONS[season_index], MONTH_NAMES[sky_month - 1], sky_day_of_month]
 	return "%s · Day %d" % [HFDefs.SEASONS[season_index], day]
+
+func colony_time_string() -> String:
+	return "%02d:%02d" % [colony_hour, colony_minute]
 
 func day_phase() -> String:
 	if hour < 5:
@@ -189,8 +278,13 @@ func day_phase() -> String:
 		return "Dusk"
 	return "Night"
 
+## Night in the sky: darkness, firelight and what prowls in it.
 func is_night() -> bool:
 	return hour >= 20 or hour < 6
+
+## Night by the colony's own clock: when colonists turn in.
+func is_colony_night() -> bool:
+	return colony_hour >= 20 or colony_hour < 6
 
 func weather_name() -> String:
 	return str(HFDefs.WEATHER.get(weather, {}).get("name", weather.capitalize()))
@@ -199,7 +293,7 @@ func weather_description() -> String:
 	return str(HFDefs.WEATHER.get(weather, {}).get("desc", ""))
 
 func temperature_text() -> String:
-	return "%d°C" % int(round(temperature))
+	return "%d°C" % int(round(sky_true_temperature if sky_live_weather else temperature))
 
 func average_mood() -> float:
 	if colonists.is_empty():
@@ -1135,7 +1229,7 @@ func _choose_action(c: Dictionary) -> void:
 	if float(needs["hunger"]) < 32.0:
 		if _start_eat(c):
 			return
-	var night_sleep := is_night() and float(needs["fatigue"]) < 66.0
+	var night_sleep := is_colony_night() and float(needs["fatigue"]) < 66.0
 	if float(needs["fatigue"]) < 24.0 or night_sleep:
 		if _start_sleep(c):
 			return
@@ -1358,7 +1452,7 @@ func _start_rest(c: Dictionary) -> bool:
 
 func _idle_behavior(c: Dictionary) -> void:
 	c["social_cooldown"] = maxf(0.0, float(c.get("social_cooldown", 0.0)) - 1.0)
-	if not is_night() and float(c.get("social_cooldown", 0.0)) <= 0.0 and rng.randf() < 0.32:
+	if not is_colony_night() and float(c.get("social_cooldown", 0.0)) <= 0.0 and rng.randf() < 0.32:
 		if _start_social(c):
 			return
 	var target := _random_walkable_near(COLONY_CENTER, 7.0)
@@ -1387,7 +1481,7 @@ func _start_social(c: Dictionary) -> bool:
 	for other in colonists:
 		if int(other["id"]) == int(c["id"]) or str(other["state"]) != "idle":
 			continue
-		if is_night():
+		if is_colony_night():
 			continue
 		var dist := Vector2(c["pos"]).distance_to(Vector2(other["pos"]))
 		if dist > 8.0:
@@ -1522,10 +1616,10 @@ func _on_arrive(c: Dictionary) -> void:
 
 func _sleep_minutes_remaining() -> float:
 	var minutes_left := 0.0
-	if hour >= 21:
-		minutes_left = float((24 - hour) * 60 - minute) + 7.0 * 60.0
-	elif hour < 7:
-		minutes_left = float((7 - hour) * 60 - minute)
+	if colony_hour >= 21:
+		minutes_left = float((24 - colony_hour) * 60 - colony_minute) + 7.0 * 60.0
+	elif colony_hour < 7:
+		minutes_left = float((7 - colony_hour) * 60 - colony_minute)
 	else:
 		minutes_left = 8.0 * 60.0
 	return clampf(minutes_left, 180.0, 620.0)
@@ -2798,9 +2892,11 @@ func get_priority(colonist_id: int, job_id: String) -> int:
 func _update_environment(game_minutes: float) -> void:
 	if time_min >= temp_modifier_until:
 		temp_modifier = 0.0
-	weather_timer -= game_minutes
-	if weather_timer <= 0.0:
-		_choose_weather(false)
+	# A live weather report sets the weather; otherwise the colony rolls its own.
+	if not sky_live_weather:
+		weather_timer -= game_minutes
+		if weather_timer <= 0.0:
+			_choose_weather(false)
 	pending_crop_check += game_minutes
 	if pending_crop_check >= 10.0:
 		pending_crop_check = 0.0
@@ -2817,7 +2913,7 @@ func _update_environment(game_minutes: float) -> void:
 	if pending_regrow_check >= 60.0:
 		pending_regrow_check = 0.0
 		_update_regrowth()
-	if hour >= 8 and last_daily_event_day < absolute_day:
+	if colony_hour >= 8 and last_daily_event_day < absolute_day:
 		last_daily_event_day = absolute_day
 		_roll_daily_event()
 
@@ -2833,6 +2929,9 @@ func _choose_weather(initial: bool) -> void:
 	weather_timer = rng.randf_range(220.0, 520.0)
 	if initial:
 		return
+	_announce_weather()
+
+func _announce_weather() -> void:
 	_log("The weather turns to %s." % weather_name().to_lower(), "weather")
 	if weather in ["storm", "snow", "heatwave"]:
 		_alert(weather_name(), weather_description() + " Settle in and mind the stores.", "warning" if weather != "heatwave" else "info", 300.0)
@@ -2858,7 +2957,10 @@ func _update_crops() -> void:
 		if not bool(b.get("planted", false)):
 			continue
 		var growth := float(b.get("growth", 0.0))
-		if temperature < 2.0:
+		# Under the real sky a cold season can last for months of colony days, so
+		# cold only slows the crops there, and never below a hardy minimum. The
+		# colony's own short winters keep their killing frost.
+		if temperature < 2.0 and not sky_real:
 			growth -= rng.randf_range(0.15, 0.55)
 			if growth <= 0.0 and rng.randf() < 0.3:
 				b["planted"] = false
@@ -2866,7 +2968,10 @@ func _update_crops() -> void:
 				_log("Frost kills the seedlings in a farm plot.", "warning")
 				continue
 		else:
-			growth += 0.48 * temp_factor * weather_factor * farm_bonus
+			var gain := 0.48 * temp_factor * weather_factor * farm_bonus
+			if sky_real:
+				gain = maxf(gain, 0.48 * REAL_SKY_MIN_CROP_FACTOR * farm_bonus)
+			growth += gain
 		if growth >= 100.0 and not bool(b.get("ready_notified", false)):
 			b["ready_notified"] = true
 			_log("A farm plot is ready to harvest.", "work")
@@ -2920,6 +3025,8 @@ func _update_fires() -> void:
 				risk *= 2.5
 			elif wet > 0.0:
 				risk *= 0.35
+			if sky_live_weather and wet <= 0.0:
+				risk *= REAL_SKY_FIRE_SHARE
 			if rng.randf() < risk:
 				_ignite_building(b, "a spark from the hearth")
 		if float(b.get("burning", 0.0)) <= 0.0:
@@ -2987,7 +3094,12 @@ func _update_ambient_events(game_minutes: float) -> void:
 				_spawn_animal(["rabbit", "deer_doe", "turkey", "fox"][rng.randi_range(0, 3)], spawn)
 		if is_night() and hostile < 3 and absolute_day > 3 and rng.randf() < 0.24:
 			var season_pressure := 1.6 if season_index == 3 else 1.0
-			if rng.randf() < 0.16 * season_pressure:
+			var wolf_chance := 0.16 * season_pressure
+			# One real night, or one real winter, outlasts a whole play session, so
+			# under the real sky the wolves keep to their year-round nightly pace.
+			if sky_real:
+				wolf_chance = 0.16 * REAL_NIGHT_WOLF_SHARE
+			if rng.randf() < wolf_chance:
 				_spawn_wolf_pack(1)
 	# Old alerts are pruned so the HUD can stay readable.
 	for alert in alerts.duplicate():
@@ -3009,10 +3121,12 @@ func _roll_daily_event() -> void:
 				_log("%s arrives from the forest road with a pack on their shoulder." % str(newcomer["name"]), "story")
 				_alert("A wanderer arrives", "%s has joined the colony. Give them a bed and a place in the work rota." % str(newcomer["name"]), "info", 360.0)
 	elif roll < 0.13:
-		temp_modifier = -8.0
-		temp_modifier_until = time_min + 12.0 * 60.0
-		_log("A cold snap settles over the clearing.", "weather")
-		_alert("Cold snap", "Temperatures are dropping. Keep fires burning and watch warmth and illness.", "warning", 420.0)
+		# Weather events are the colony's own invention; a live report overrules them.
+		if not sky_live_weather:
+			temp_modifier = -8.0
+			temp_modifier_until = time_min + 12.0 * 60.0
+			_log("A cold snap settles over the clearing.", "weather")
+			_alert("Cold snap", "Temperatures are dropping. Keep fires burning and watch warmth and illness.", "warning", 420.0)
 	elif roll < 0.18:
 		var found := rng.randi_range(6, 12)
 		add_resource("herbs", found, false)
@@ -3035,10 +3149,11 @@ func _roll_daily_event() -> void:
 	elif roll < 0.34:
 		_roll_argument()
 	elif roll < 0.38:
-		for b in built_buildings_of_type("farm_plot"):
-			if bool(b.get("planted", false)):
-				b["growth"] = clampf(float(b.get("growth", 0.0)) + 18.0, 0.0, 100.0)
-		_log("Warm days and gentle rain push the crops along.", "weather")
+		if not sky_live_weather:
+			for b in built_buildings_of_type("farm_plot"):
+				if bool(b.get("planted", false)):
+					b["growth"] = clampf(float(b.get("growth", 0.0)) + 18.0, 0.0, 100.0)
+			_log("Warm days and gentle rain push the crops along.", "weather")
 	elif rng.randf() < 0.16:
 		_log("A quiet day settles over the clearing. The work goes on.", "story")
 
@@ -3060,7 +3175,7 @@ func _roll_argument() -> void:
 func _autosave_check() -> void:
 	if not auto_save_enabled or game_over:
 		return
-	if hour >= 6 and last_autosave_day < absolute_day and game_elapsed_seconds > 20.0:
+	if colony_hour >= 6 and last_autosave_day < absolute_day and game_elapsed_seconds > 20.0:
 		last_autosave_day = absolute_day
 		if save_game(AUTOSAVE_PATH):
 			autosaved.emit()
@@ -3209,7 +3324,7 @@ func _log(text: String, type: String = "info") -> void:
 	var entry := {
 		"day": absolute_day,
 		"date": date_string(),
-		"clock": time_string(),
+		"clock": colony_time_string(),
 		"text": text,
 		"type": type,
 		"time": time_min,
@@ -3455,6 +3570,8 @@ func _load_data(data: Dictionary) -> bool:
 	weather_timer = float(data.get("weather_timer", 240.0))
 	temp_modifier = float(data.get("temp_modifier", 0.0))
 	temp_modifier_until = float(data.get("temp_modifier_until", 0.0))
+	_sky_weather_settled = false
+	_sky_was_real = false
 	research_index = int(data.get("research_index", 0))
 	research_progress = float(data.get("research_progress", 0.0))
 	resources.clear()

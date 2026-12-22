@@ -104,6 +104,16 @@ var cloud_message: String = ""
 var _cloud_return_to_pause: bool = false
 var advisor_overlay: Control
 var advisor_body: VBoxContainer
+var time_box: VBoxContainer
+var sky_overlay: Control
+var sky_mode_buttons: Dictionary = {}
+var sky_city_edit: LineEdit
+var sky_hemisphere_button: Button
+var sky_now_label: Label
+var sky_status_label: Label
+var sky_offer: PanelContainer
+var _sky_styled_mode: String = ""
+var _sky_return_to_pause: bool = false
 
 func _ready() -> void:
 	theme = HFUI.make_theme()
@@ -116,6 +126,8 @@ func _ready() -> void:
 		CloudServices.session_changed.connect(_on_cloud_session_changed)
 	if not CloudServices.publish_finished.is_connected(_on_cloud_publish_finished):
 		CloudServices.publish_finished.connect(_on_cloud_publish_finished)
+	if not RealWorld.changed.is_connected(_on_real_world_changed):
+		RealWorld.changed.connect(_on_real_world_changed)
 	show_title(false)
 
 func _notification(what: int) -> void:
@@ -128,6 +140,8 @@ func _process(delta: float) -> void:
 		_refresh_accum = 0.0
 		if game_ui != null and game_ui.visible and sim != null:
 			_refresh_game()
+		if sky_overlay != null and sky_overlay.visible:
+			_refresh_sky_overlay()
 	if hover_bar != null:
 		_update_hover_bar()
 
@@ -246,6 +260,9 @@ func handle_escape() -> bool:
 	if cloud_overlay.visible:
 		_close_cloud()
 		return true
+	if sky_overlay.visible:
+		_close_sky()
+		return true
 	if advisor_overlay.visible:
 		_close_advisor()
 		return true
@@ -352,10 +369,21 @@ func _build_title_screen() -> void:
 	title_help.custom_minimum_size.y = 42
 	title_help.pressed.connect(func(): _open_help(true))
 	content.add_child(title_help)
-	var title_cloud := HFUI.button("CLOUD SAVES & RANKS", 310)
+	# These two share a row. A row each would push the note below into the footer at 1280x720.
+	var title_extras := HBoxContainer.new()
+	title_extras.add_theme_constant_override("separation", 10)
+	content.add_child(title_extras)
+	var title_cloud := HFUI.button("CLOUD SAVES & RANKS")
 	title_cloud.custom_minimum_size.y = 36
+	title_cloud.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_cloud.pressed.connect(func(): _open_cloud(true))
-	content.add_child(title_cloud)
+	title_extras.add_child(title_cloud)
+	var title_sky := HFUI.button("REAL SKY")
+	title_sky.custom_minimum_size.y = 36
+	title_sky.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_sky.tooltip_text = "Choose whether the colony lives under this computer's clock and weather."
+	title_sky.pressed.connect(func(): _open_sky(true))
+	title_extras.add_child(title_sky)
 	content.add_child(HFUI.spacer(8))
 	var note := HFUI.label("Build. Forage. Keep the fire alive.\nThe colony remembers what you do.", 12, HFUI.MUTED)
 	content.add_child(note)
@@ -388,6 +416,7 @@ func _build_game_ui() -> void:
 	_build_orders_panel()
 	_build_log_panel()
 	_build_inspector()
+	_build_sky_offer()
 
 func _build_top_bar() -> void:
 	top_bar = PanelContainer.new()
@@ -416,7 +445,7 @@ func _build_top_bar() -> void:
 	_add_resource_chip(row, "ore", "Ore", "ore")
 	_add_resource_chip(row, "tools", "Tools", "tools")
 	row.add_child(HFUI.h_spacer(6))
-	var time_box := VBoxContainer.new()
+	time_box = VBoxContainer.new()
 	time_box.custom_minimum_size = Vector2(230, 0)
 	time_box.add_theme_constant_override("separation", -1)
 	row.add_child(time_box)
@@ -1537,6 +1566,7 @@ func _build_overlays() -> void:
 	_build_help_overlay()
 	_build_pause_overlay()
 	_build_cloud_overlay()
+	_build_sky_overlay()
 	_build_advisor_overlay()
 	_build_confirm_overlay()
 	_build_game_over_overlay()
@@ -1705,7 +1735,7 @@ func _build_help_overlay() -> void:
 		["Inspect everyone", "Click a settler or use People to see needs, mood reasons, skills, health, and relationships."],
 	])
 	_add_help_card(columns, "A LIVING WORLD", [
-		["Time and weather", "Seasons change every eight days. Temperature, rain, snow, storms, and heat affect crops, travel, mood, and fire."],
+		["Time and weather", "The sky keeps your computer's time and season, and can match your real weather too. REAL SKY in the menu changes that, or brings back eight-day seasons. Temperature, rain, snow, storms, and heat affect crops, travel, mood, and fire."],
 		["Injury and illness", "Cold, poor hygiene, raw food, accidents, and predators cause harm. Clinics turn herbs and medicine into recovery."],
 		["Wildlife", "Deer and rabbits can be hunted. Wolves and bears fight back. Hunters with combat skill are safer."],
 		["Stories write themselves", "Relationships grow or sour. Deaths are remembered. The log records the small moments that make a colony."],
@@ -1784,6 +1814,10 @@ func _build_pause_overlay() -> void:
 	cloud.custom_minimum_size.y = 36
 	cloud.pressed.connect(func(): _open_cloud(false))
 	body.add_child(cloud)
+	var sky := HFUI.button("REAL SKY", 420)
+	sky.custom_minimum_size.y = 36
+	sky.pressed.connect(func(): _open_sky(false))
+	body.add_child(sky)
 	var title_button := HFUI.button("RETURN TO TITLE", 420)
 	title_button.custom_minimum_size.y = 36
 	title_button.pressed.connect(_confirm_return_title)
@@ -2190,6 +2224,243 @@ func _friendly_cloud_error(code: String) -> String:
 			return "That leaderboard is not configured yet."
 	return code.replace("_", " ").capitalize()
 
+# -----------------------------------------------------------------------------
+# Real sky
+# -----------------------------------------------------------------------------
+
+## The three ways the sky can behave, in the order they are offered:
+## RealWorld mode, button text, and what the player is agreeing to.
+const SKY_MODES := [
+	["off", "COLONY'S OWN SKY", "The colony keeps its own clock, seasons and weather, as it always has. Nothing is sent over the internet."],
+	["clock", "REAL CLOCK", "Time of day and season follow this computer's clock and calendar. Nothing is sent over the internet."],
+	["weather", "REAL CLOCK + WEATHER", "Also matches the weather outside. The game finds your rough area from your internet address through ipwho.is, then asks Open-Meteo for the weather at that spot, rounded to about a kilometre. With a city typed below, only the city's name is sent and your location is not looked up."],
+]
+const SKY_HEMISPHERE_NAMES := {"auto": "AUTOMATIC", "north": "NORTHERN", "south": "SOUTHERN"}
+
+func _build_sky_overlay() -> void:
+	var shell := _make_overlay(720, 0, 0.8)
+	sky_overlay = shell["root"]
+	var body: VBoxContainer = shell["body"]
+	var header := HBoxContainer.new()
+	body.add_child(header)
+	var title := HFUI.eyebrow("Real sky", HFUI.AMBER)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close := HFUI.button("CLOSE", 64, 11)
+	close.custom_minimum_size = Vector2(64, 25)
+	close.pressed.connect(_close_sky)
+	header.add_child(close)
+	var subtitle := HFUI.label("The colony can live under the sky above this computer. Colonists keep their own quick days either way, so a short session still stays busy.", 11, HFUI.MUTED)
+	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subtitle.custom_minimum_size = Vector2(680, 0)
+	body.add_child(subtitle)
+	for entry in SKY_MODES:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		body.add_child(row)
+		var pick := HFUI.button(str(entry[1]), 220, 12)
+		pick.custom_minimum_size = Vector2(220, 40)
+		pick.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		pick.pressed.connect(RealWorld.set_mode.bind(str(entry[0])))
+		row.add_child(pick)
+		sky_mode_buttons[str(entry[0])] = pick
+		var about := HFUI.label(str(entry[2]), 11, HFUI.PARCHMENT)
+		about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		about.custom_minimum_size = Vector2(448, 0)
+		about.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(about)
+	body.add_child(HFUI.spacer(2))
+	body.add_child(HFUI.eyebrow("Weather location", HFUI.MUTED))
+	var city_row := HBoxContainer.new()
+	city_row.add_theme_constant_override("separation", 8)
+	body.add_child(city_row)
+	sky_city_edit = LineEdit.new()
+	sky_city_edit.placeholder_text = "Where this computer is. Or type a city: Austin, TX"
+	sky_city_edit.max_length = RealWorld.MAX_CITY_LENGTH
+	sky_city_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sky_city_edit.custom_minimum_size = Vector2(0, 36)
+	sky_city_edit.add_theme_font_override("font", HFUI.body_font())
+	sky_city_edit.add_theme_font_size_override("font_size", 13)
+	sky_city_edit.add_theme_color_override("font_color", HFUI.PARCHMENT)
+	sky_city_edit.add_theme_color_override("font_placeholder_color", HFUI.SUBTLE)
+	sky_city_edit.add_theme_color_override("caret_color", HFUI.AMBER_LIGHT)
+	sky_city_edit.add_theme_stylebox_override("normal", HFUI.style_box(Color("#0f1712"), HFUI.BORDER, 8.0, 2, 0))
+	sky_city_edit.add_theme_stylebox_override("focus", HFUI.focus_box(HFUI.AMBER))
+	sky_city_edit.text_submitted.connect(func(_text: String): _apply_sky_city())
+	city_row.add_child(sky_city_edit)
+	var use_city := HFUI.button("USE THIS CITY", 128, 11)
+	use_city.pressed.connect(_apply_sky_city)
+	city_row.add_child(use_city)
+	var use_here := HFUI.button("USE MY LOCATION", 142, 11)
+	use_here.tooltip_text = "Forget the city and find this computer's rough area instead."
+	use_here.pressed.connect(func():
+		sky_city_edit.text = ""
+		_apply_sky_city()
+	)
+	city_row.add_child(use_here)
+	var city_hint := HFUI.label("Used when real weather is on. Add a state or country after a comma to choose between towns that share a name.", 10, HFUI.SUBTLE)
+	city_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	city_hint.custom_minimum_size = Vector2(680, 0)
+	body.add_child(city_hint)
+	var season_row := HBoxContainer.new()
+	season_row.add_theme_constant_override("separation", 12)
+	body.add_child(season_row)
+	sky_hemisphere_button = HFUI.button("", 220, 12)
+	sky_hemisphere_button.custom_minimum_size = Vector2(220, 34)
+	sky_hemisphere_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	sky_hemisphere_button.pressed.connect(_cycle_sky_hemisphere)
+	season_row.add_child(sky_hemisphere_button)
+	var season_hint := HFUI.label("Which half of the world sets the seasons. Automatic means the northern half, unless the weather location is south of the equator.", 10, HFUI.SUBTLE)
+	season_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	season_hint.custom_minimum_size = Vector2(448, 0)
+	season_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	season_row.add_child(season_hint)
+	var status_panel := HFUI.panel(Color("#18251d"), Color("#405441"), 9.0, 1)
+	body.add_child(status_panel)
+	var status_box := VBoxContainer.new()
+	status_box.add_theme_constant_override("separation", 2)
+	status_panel.add_child(status_box)
+	sky_now_label = HFUI.medium_label("", 12, HFUI.PARCHMENT)
+	status_box.add_child(sky_now_label)
+	sky_status_label = HFUI.label("", 11, HFUI.MUTED)
+	sky_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sky_status_label.custom_minimum_size = Vector2(660, 0)
+	status_box.add_child(sky_status_label)
+	var credits := HBoxContainer.new()
+	credits.add_theme_constant_override("separation", 6)
+	body.add_child(credits)
+	var credit := LinkButton.new()
+	credit.text = RealWorld.CREDIT_TEXT
+	credit.uri = RealWorld.CREDIT_URL
+	credit.focus_mode = Control.FOCUS_NONE
+	credit.add_theme_font_override("font", HFUI.body_font())
+	credit.add_theme_font_size_override("font_size", 10)
+	credit.add_theme_color_override("font_color", HFUI.BLUE)
+	credit.add_theme_color_override("font_hover_color", HFUI.AMBER_LIGHT)
+	credits.add_child(credit)
+	credits.add_child(HFUI.label("·  Rough location from your internet address by ipwho.is", 10, HFUI.SUBTLE))
+
+func _open_sky(from_title: bool = false) -> void:
+	_sky_return_to_pause = pause_overlay.visible and not from_title
+	pause_overlay.visible = false
+	help_overlay.visible = false
+	sky_city_edit.text = RealWorld.city
+	_refresh_sky_overlay()
+	sky_overlay.visible = true
+	sky_overlay.move_to_front()
+
+func _close_sky() -> void:
+	sky_overlay.visible = false
+	if _sky_return_to_pause and game_ui.visible:
+		pause_overlay.visible = true
+		pause_overlay.move_to_front()
+	_sky_return_to_pause = false
+
+func _apply_sky_city() -> void:
+	RealWorld.set_city(sky_city_edit.text)
+	sky_city_edit.text = RealWorld.city
+	sky_city_edit.release_focus()
+
+func _cycle_sky_hemisphere() -> void:
+	var next := (RealWorld.HEMISPHERES.find(RealWorld.hemisphere) + 1) % RealWorld.HEMISPHERES.size()
+	RealWorld.set_hemisphere(RealWorld.HEMISPHERES[next])
+
+func _on_real_world_changed() -> void:
+	if sky_overlay != null and sky_overlay.visible:
+		_refresh_sky_overlay()
+	_refresh_game()
+
+func _refresh_sky_overlay() -> void:
+	if sky_overlay == null:
+		return
+	if _sky_styled_mode != RealWorld.mode:
+		_sky_styled_mode = RealWorld.mode
+		for key in sky_mode_buttons.keys():
+			var button: Button = sky_mode_buttons[key]
+			if key == RealWorld.mode:
+				button.add_theme_stylebox_override("normal", HFUI.style_box(Color("#4b3a22"), HFUI.AMBER_LIGHT, 10.0, 2, 1))
+				button.add_theme_color_override("font_color", HFUI.AMBER_LIGHT)
+			else:
+				button.add_theme_stylebox_override("normal", HFUI.style_box(HFUI.PANEL_LIGHT, HFUI.BORDER, 10.0, 2, 2))
+				button.add_theme_color_override("font_color", HFUI.PARCHMENT)
+	sky_hemisphere_button.text = "SEASONS: %s" % str(SKY_HEMISPHERE_NAMES.get(RealWorld.hemisphere, "AUTOMATIC"))
+	sky_hemisphere_button.disabled = RealWorld.mode == RealWorld.MODE_OFF
+	var snapshot: Dictionary = RealWorld.sky_snapshot()
+	if bool(snapshot.get("real", false)):
+		sky_now_label.text = "The sky right now: %s · %s %d · %02d:%02d" % [
+			HFDefs.SEASONS[int(snapshot["season"])], ColonySim.MONTH_NAMES[int(snapshot["month"]) - 1],
+			int(snapshot["day"]), int(snapshot["hour"]), int(snapshot["minute"])]
+	else:
+		sky_now_label.text = "The sky right now: the colony's own"
+	sky_status_label.text = RealWorld.status_text()
+
+## The one-time question about real weather. It sits to the side and does not
+## stop the game.
+func _build_sky_offer() -> void:
+	sky_offer = HFUI.panel(Color("#17231c"), HFUI.AMBER, 10.0, 2)
+	sky_offer.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	sky_offer.offset_left = -354
+	sky_offer.offset_right = -14
+	sky_offer.offset_top = 78
+	sky_offer.offset_bottom = 78
+	sky_offer.visible = false
+	sky_offer.mouse_filter = Control.MOUSE_FILTER_STOP
+	game_ui.add_child(sky_offer)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	sky_offer.add_child(box)
+	box.add_child(HFUI.eyebrow("Real sky", HFUI.AMBER))
+	var text := HFUI.label("The sky here follows your computer's clock. Want the real weather too? The game would find your rough area from your internet address and ask a weather service what it is like there.", 11, HFUI.PARCHMENT)
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.custom_minimum_size = Vector2(316, 0)
+	box.add_child(text)
+	var yes := HFUI.primary_button("USE REAL WEATHER", 316)
+	yes.custom_minimum_size.y = 34
+	yes.pressed.connect(func():
+		RealWorld.set_mode(RealWorld.MODE_WEATHER)
+		toast("Looking up the weather where you are.")
+	)
+	box.add_child(yes)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	box.add_child(row)
+	var pick_city := HFUI.button("CHOOSE A CITY", 0.0, 11)
+	pick_city.custom_minimum_size.y = 30
+	pick_city.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick_city.tooltip_text = "Type a city instead, so your location is never looked up."
+	pick_city.pressed.connect(func():
+		RealWorld.mark_asked()
+		_open_sky(false)
+	)
+	row.add_child(pick_city)
+	var later := HFUI.button("NOT NOW", 0.0, 11)
+	later.custom_minimum_size.y = 30
+	later.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	later.pressed.connect(RealWorld.mark_asked)
+	row.add_child(later)
+	var note := HFUI.label("You can change this any time under MENU, REAL SKY.", 10, HFUI.SUBTLE)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(316, 0)
+	box.add_child(note)
+
+func _sky_offer_wanted() -> bool:
+	return sim != null and sim.sky_source == RealWorld and RealWorld.mode == RealWorld.MODE_CLOCK and not RealWorld.asked
+
+## What the clock in the top bar means while the sky follows the real world.
+func _sky_tooltip() -> String:
+	if sim == null or not sim.sky_real:
+		return ""
+	var lines := PackedStringArray([
+		"The sky follows this computer's clock and calendar.",
+		"Colonists keep their own quick days: for them it is %s on day %d." % [sim.colony_time_string(), sim.absolute_day],
+	])
+	if sim.sky_live_weather:
+		lines.append("Weather for %s. %s" % [sim.sky_place, RealWorld.CREDIT_TEXT])
+	elif RealWorld.mode == RealWorld.MODE_WEATHER:
+		lines.append(RealWorld.OWN_WEATHER_NOTE)
+	lines.append("Change this under MENU, REAL SKY.")
+	return "\n".join(lines)
+
 func _build_advisor_overlay() -> void:
 	var shell := _make_overlay(760, 590, 0.78)
 	advisor_overlay = shell["root"]
@@ -2335,6 +2606,8 @@ func _update_pause_stats() -> void:
 	var date := pause_overlay.find_child("PauseDate", true, false) as Label
 	if date != null:
 		date.text = "%s · %s · %s · %s" % [sim.date_string(), sim.time_string(), sim.temperature_text(), sim.weather_name()]
+		if sim.sky_real:
+			date.text += " · Colony day %d, %s" % [sim.absolute_day, sim.colony_time_string()]
 	var stats := pause_overlay.find_child("PauseStats", true, false) as VBoxContainer
 	if stats != null:
 		for child in stats.get_children():
@@ -2466,11 +2739,12 @@ func _populate_game_over(summary: Dictionary) -> void:
 	buttons.add_child(title_button)
 
 func _close_all_overlays() -> void:
-	for overlay in [work_overlay, help_overlay, pause_overlay, confirm_overlay, game_over_overlay, cloud_overlay, advisor_overlay]:
+	for overlay in [work_overlay, help_overlay, pause_overlay, confirm_overlay, game_over_overlay, cloud_overlay, advisor_overlay, sky_overlay]:
 		if overlay != null:
 			overlay.visible = false
 	_help_return_to_pause = false
 	_cloud_return_to_pause = false
+	_sky_return_to_pause = false
 	confirm_callback = Callable()
 
 # -----------------------------------------------------------------------------
@@ -2574,7 +2848,12 @@ func _refresh_game() -> void:
 	resource_values["herbs"].text = str(sim.resource_qty("herbs"))
 	resource_values["ore"].text = str(sim.resource_qty("ore"))
 	resource_values["tools"].text = str(sim.resource_qty("tools"))
-	date_label.text = "%s · DAY %d · YEAR %d" % [HFDefs.SEASONS[sim.season_index].to_upper(), sim.day, sim.year]
+	if sim.sky_real:
+		date_label.text = "%s · DAY %d" % [sim.date_string().to_upper(), sim.absolute_day]
+	else:
+		date_label.text = "%s · DAY %d · YEAR %d" % [HFDefs.SEASONS[sim.season_index].to_upper(), sim.day, sim.year]
+	time_box.tooltip_text = _sky_tooltip()
+	sky_offer.visible = _sky_offer_wanted() and not inspector_panel.visible
 	clock_label.text = "%s · %s" % [sim.time_string(), sim.day_phase()]
 	weather_label.text = "%s · %s" % [sim.temperature_text(), sim.weather_name()]
 	weather_label.add_theme_color_override("font_color", Color("#9ec2d0") if sim.temperature < 4.0 else HFUI.MUTED)
