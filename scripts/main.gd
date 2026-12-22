@@ -110,6 +110,7 @@ func _new_sim() -> ColonySim:
 	var new_sim := ColonySim.new()
 	new_sim.name = "ColonySimulation"
 	new_sim.sky_source = RealWorld
+	new_sim.mind_source = LocalMind
 	add_child(new_sim)
 	return new_sim
 

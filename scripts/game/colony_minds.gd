@@ -10,7 +10,7 @@ extends RefCounted
 ## model, or without a usable answer in time, the colony's own rules decide,
 ## exactly as they did before colonists had minds.
 
-const SYSTEM_PROMPT := "You are one settler in a small frontier colony. Decide what you do next, the way this person would: their nature, needs, friends and the weather all matter. Then give your reason in one short plain sentence, first person, under 16 words. Reply as JSON: {\"move\": one of the listed moves, \"why\": your reason}"
+const SYSTEM_PROMPT := "You are one settler in a small frontier colony. Pick the one move this person would choose now. Then let them say why in one simple sentence of at most 12 words, starting with \"I\". The sentence must be about that move. Do not invent facts. Reply as JSON: {\"move\": one of the listed moves, \"why\": the sentence}"
 
 ## Jobs that are done before anyone follows their own mind: what the player
 ## placed or marked, and what cannot wait. A kind of work the player set to
@@ -365,7 +365,7 @@ func _work_move(c: Dictionary, job: Dictionary, key: String) -> Dictionary:
 		"study":
 			label = "study the old ledgers"
 	if int(c["priorities"].get(str(job["category"]), 0)) >= HIGH:
-		hint = "%s%syour main duty" % [hint, "" if hint.is_empty() else ", "]
+		hint = "%s%syour usual work" % [hint, "" if hint.is_empty() else ", "]
 	return {"kind": "work", "key": key, "label": label, "hint": hint}
 
 ## Whoever they like best, and whoever is closest by.
@@ -419,7 +419,6 @@ func prompt_for(c: Dictionary, moves: Array[Dictionary]) -> String:
 		nature.append("%s (%s)" % [str(info.get("name", trait_id)), str(info.get("desc", "")).trim_suffix(".")])
 	if not nature.is_empty():
 		lines.append("Nature: %s." % "; ".join(nature))
-	lines.append("Habit: %s. Dream: %s." % [str(mind["quirk"]), str(mind["wish"])])
 	lines.append("Mood %d of 100. Fed %d, rested %d, warm %d, clean %d (100 is best)." % [
 		int(c["mood"]), int(needs["hunger"]), int(needs["fatigue"]), int(needs["warmth"]), int(needs["hygiene"])])
 	if float(c.get("illness", 0.0)) > 5.0:
@@ -445,6 +444,8 @@ func prompt_for(c: Dictionary, moves: Array[Dictionary]) -> String:
 	lines.append("Your moves:")
 	for move in moves:
 		lines.append("- %s%s" % [str(move["label"]), "" if str(move["hint"]).is_empty() else " (%s)" % str(move["hint"])])
+	# Last, because a small model keeps closest to what it read last.
+	lines.append("Answer as %s, who %s and dreams of %s." % [str(c["name"]).get_slice(" ", 0), str(mind["quirk"]), str(mind["wish"])])
 	return "\n".join(lines)
 
 func _best_skills(c: Dictionary) -> Array[String]:
