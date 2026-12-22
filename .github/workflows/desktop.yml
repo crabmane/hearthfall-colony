@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-probe-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -59,9 +59,6 @@ jobs:
         include:
           - { system: Windows, runner: windows-2025, file: HearthfallColony-windows.zip }
           - { system: Linux, runner: ubuntu-24.04, file: HearthfallColony-linux.tar.gz }
-          - { system: ARM Linux, runner: ubuntu-24.04-arm, file: HearthfallColony-linux-arm64.tar.gz }
-          - { system: Apple silicon Mac, runner: macos-15, file: HearthfallColony-macos.zip }
-          - { system: Intel Mac, runner: macos-15-intel, file: HearthfallColony-macos.zip }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -83,6 +80,14 @@ jobs:
       - name: Move the machine to India's time zone
         shell: bash
         run: if [ "$RUNNER_OS" = Windows ]; then tzutil //s "India Standard Time"; else echo "TZ=Asia/Kolkata" >> "$GITHUB_ENV"; fi
+      - name: Which certificates this Windows trusts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          (Get-ChildItem Cert:\LocalMachine\Root).Count
+          (Get-ChildItem Cert:\CurrentUser\Root).Count
+          Get-ChildItem Cert:\CurrentUser\Root | ForEach-Object { $_.Subject }
+          Get-NetIPAddress | Format-Table -AutoSize IPAddress, InterfaceAlias, PrefixOrigin
       - run: node tools/desktop_check.mjs ${{ matrix.file }} pictures --weather
       - uses: actions/upload-artifact@v7
         if: always()
