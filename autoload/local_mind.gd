@@ -61,6 +61,8 @@ var look_again_watched := LOOK_AGAIN_WATCHED
 var look_again := LOOK_AGAIN
 
 var enabled: bool = false
+## A web page may not talk to other programs on the computer it runs on.
+var available: bool = not OS.has_feature("web")
 ## Whether the player has answered the one-time offer.
 var asked: bool = false
 var model: String = DEFAULT_MODEL
@@ -157,10 +159,6 @@ func ask(system: String, prompt: String, labels: Array[String], on_answer: Calla
 
 # --- What the setup screen uses ---------------------------------------------
 
-## A web page may not talk to other programs on the computer it runs on.
-func is_available() -> bool:
-	return not OS.has_feature("web")
-
 func set_enabled(value: bool) -> void:
 	asked = true
 	if value != enabled:
@@ -217,7 +215,7 @@ func status_text() -> String:
 		STATE_LOOKING:
 			return "Looking for %s on this computer…" % APP_NAME
 		STATE_NO_APP:
-			return "%s is not running on this computer. Get it free with the link below, install it and open it once. The game finds it by itself." % APP_NAME
+			return "%s is not running on this computer. If you have it, open it. If not, get it with the button below and install it. The game then finds it by itself." % APP_NAME
 		STATE_NO_MODEL:
 			var text := "%s is running. The %s model still has to be downloaded, %s." % [APP_NAME, str(info["name"]).to_lower(), info["size"]]
 			return text if last_error == "" else "%s %s" % [last_error, text]
@@ -254,7 +252,7 @@ func load_settings() -> void:
 	file.close()
 	if not data is Dictionary or not _is_number(data.get("version")) or int(data["version"]) != SETTINGS_VERSION:
 		return
-	enabled = data.get("enabled") is bool and bool(data["enabled"]) and is_available()
+	enabled = data.get("enabled") is bool and bool(data["enabled"]) and available
 	asked = data.get("asked") is bool and bool(data["asked"])
 	if data.get("model") is String and not model_info(str(data["model"])).is_empty():
 		model = str(data["model"])

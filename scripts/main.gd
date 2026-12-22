@@ -393,7 +393,7 @@ func _handle_key(event: InputEventKey) -> void:
 				world.reset_view()
 
 func _modal_open() -> bool:
-	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible or hud.sky_overlay.visible
+	return hud.pause_overlay.visible or hud.help_overlay.visible or hud.work_overlay.visible or hud.game_over_overlay.visible or hud.confirm_overlay.visible or hud.cloud_overlay.visible or hud.advisor_overlay.visible or hud.sky_overlay.visible or hud.mind_screen.root.visible
 
 ## Acts on what the cursor pointed at; `hit` comes from the world's pick().
 func _handle_world_click(hit: Dictionary) -> void:

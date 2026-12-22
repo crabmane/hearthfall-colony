@@ -71,7 +71,7 @@ func _run() -> void:
 		_check_orders_first, _check_needs_first, _check_switched_off_work, _check_bad_answers,
 		_check_stale_plans, _check_one_break_at_a_time, _check_question, _check_when_it_asks,
 		_check_talk_with_someone_free, _check_talk_with_someone_busy, _check_talk_that_fails,
-		_check_memories, _check_save_and_load, _check_clean_line, _check_dreamers_survive,
+		_check_memories, _check_plan_to_memory_and_log, _check_save_and_load, _check_clean_line, _check_dreamers_survive,
 	]
 	for part in parts:
 		part.call()
@@ -474,7 +474,9 @@ func _check_talk_with_someone_busy() -> void:
 	sim._choose_action(a)
 	_check(_run_until(sim, func() -> bool: return str(a["state"]) == "socializing"), "they walk over")
 	_same(str(b["state"]), "working", "someone at work goes on working")
+	var began := sim.time_min
 	_check(_run_until(sim, func() -> bool: return str(a["state"]) != "socializing"), "the talk ends")
+	_check(sim.time_min - began > 15.0, "a talk beside someone's work takes a while too (%.1f minutes)" % (sim.time_min - began))
 	_same(str(b["state"]), "working", "the talk does not stop their work")
 	_same(int(b["job_id"]), int(job["id"]), "they keep the same job")
 	_check(str(sim.minds.mind_of(a)["memories"][-1]["text"]).contains(str(b["first_name"])), "the talk is remembered")
@@ -523,6 +525,23 @@ func _check_memories() -> void:
 		var before := str(sim.minds.mind_of(c)["memories"][-1]["text"])
 		sim.minds.finished(c, job)
 		_check(str(sim.minds.mind_of(c)["memories"][-1]["text"]) != before, "%s is remembered" % str(job["type"]))
+	_finished += 1
+
+
+func _check_plan_to_memory_and_log() -> void:
+	var sim := _morning(FakeMind.new())
+	var c: Dictionary = sim.colonists[0]
+	_check(_plan(sim, c, "gather wood"), "there is wood to gather")
+	sim._choose_action(c)
+	sim.event_log.clear()
+	sim._maybe_thought(c)
+	_check(str(sim.event_log[-1]["text"]).contains(WHY), "the colony's log quotes the reason, got %s" % str(sim.event_log[-1]["text"]))
+	sim.event_log.clear()
+	sim._maybe_thought(c)
+	_check(not str(sim.event_log[-1]["text"]).contains(WHY), "but only once")
+	var job := _job_of(sim, c)
+	_check(_run_until(sim, func() -> bool: return sim.get_job(int(job["id"])).is_empty()), "the work gets done")
+	_check(sim.minds.memories(c, ColonyMinds.MEMORY_SIZE).has("Gathered wood"), "finished work is remembered, got %s" % [sim.minds.memories(c, ColonyMinds.MEMORY_SIZE)])
 	_finished += 1
 
 

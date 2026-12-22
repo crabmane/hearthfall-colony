@@ -6,6 +6,8 @@ const TEXT := Color("#f1e4c8")
 const AMBER := Color("#efb35a")
 const PANEL := Color(0.06, 0.09, 0.07, 0.92)
 const LABEL_RANGE := 34.0
+const SPEECH_WIDTH := 190.0
+const SPEECH_SIZE := 11
 
 var world: HearthfallWorld3D
 var sim: ColonySim
@@ -53,6 +55,8 @@ func _draw() -> void:
 			var mark := world.world_to_canvas(above)
 			draw_circle(mark, 7.0, Color(0.72, 0.22, 0.16, 0.86))
 			_text(font, mark + Vector2(0, 4), "!", 11, Color("#fff0d0"))
+	if near and sim.minds.awake():
+		_draw_speech(font)
 	if world.selected_building_id != -1:
 		var b := sim.get_building(world.selected_building_id)
 		if not b.is_empty() and float(b.get("burning", 0.0)) > 0.0:
@@ -96,6 +100,44 @@ func _draw_colonist(font: Font, c: Dictionary, near: bool) -> void:
 	draw_string(font, plate.position + Vector2(0, 15), str(c["name"]), HORIZONTAL_ALIGNMENT_CENTER, plate.size.x, 11, TEXT)
 	var feet := Vector3(pos.x, 0.0, pos.y)
 	_bar(world.world_to_canvas(feet) + Vector2(0, 12), 58.0, 3.0, float(c.get("mood", 50.0)) / 100.0, HFUI.mood_color(float(c.get("mood", 50.0))))
+
+## What colonists just decided and why, for a few seconds after they set off.
+func _draw_speech(font: Font) -> void:
+	var said: Array[Dictionary] = []
+	for c in sim.colonists:
+		var words := sim.minds.spoken(c)
+		var pos := Vector2(c["pos"])
+		var head := Vector3(pos.x, 1.08, pos.y)
+		if words.is_empty() or not world.is_in_view(head):
+			continue
+		var size := font.get_multiline_string_size(words, HORIZONTAL_ALIGNMENT_CENTER, SPEECH_WIDTH, SPEECH_SIZE)
+		# Clear of the name plate when this is the chosen colonist.
+		var tip := world.world_to_canvas(head) - Vector2(0, 40.0 if int(c["id"]) == world.selected_colonist_id else 12.0)
+		var box := Rect2(tip.x - size.x * 0.5 - 8.0, tip.y - size.y - 16.0, size.x + 16.0, size.y + 10.0)
+		said.append({"words": words, "tip": tip, "box": _clear_of(box, said)})
+	# Tails go under every box, so none runs through someone else's words.
+	for one in said:
+		var tip: Vector2 = one["tip"]
+		var foot: float = (one["box"] as Rect2).end.y
+		draw_colored_polygon(PackedVector2Array([Vector2(tip.x - 5.0, foot), Vector2(tip.x + 5.0, foot), tip]), PANEL)
+	for one in said:
+		var box: Rect2 = one["box"]
+		draw_rect(box, PANEL)
+		draw_rect(box, Color(TEXT, 0.35), false, 1.0)
+		var start := Vector2(box.get_center().x - SPEECH_WIDTH * 0.5, box.position.y + 5.0 + font.get_ascent(SPEECH_SIZE))
+		draw_multiline_string(font, start, str(one["words"]), HORIZONTAL_ALIGNMENT_CENTER, SPEECH_WIDTH, SPEECH_SIZE, -1, TEXT)
+
+## The box, moved up until it covers nobody else's words.
+func _clear_of(box: Rect2, said: Array[Dictionary]) -> Rect2:
+	var moved := true
+	while moved:
+		moved = false
+		for one in said:
+			var other: Rect2 = one["box"]
+			if box.grow(2.0).intersects(other):
+				box.position.y = other.position.y - box.size.y - 4.0
+				moved = true
+	return box
 
 func _above_building(b: Dictionary, lift: float) -> Vector3:
 	var center := sim.building_center(b)

@@ -120,6 +120,8 @@ var sky_status_label: Label
 var sky_offer: PanelContainer
 var _sky_styled_mode: String = ""
 var _sky_return_to_pause: bool = false
+var mind_screen: HFMindScreen
+var _minds_return_to_pause: bool = false
 
 func _ready() -> void:
 	theme = HFUI.make_theme()
@@ -134,6 +136,8 @@ func _ready() -> void:
 		CloudServices.publish_finished.connect(_on_cloud_publish_finished)
 	if not RealWorld.changed.is_connected(_on_real_world_changed):
 		RealWorld.changed.connect(_on_real_world_changed)
+	if not LocalMind.changed.is_connected(_on_local_mind_changed):
+		LocalMind.changed.connect(_on_local_mind_changed)
 	show_title(false)
 
 func _notification(what: int) -> void:
@@ -148,6 +152,8 @@ func _process(delta: float) -> void:
 			_refresh_game()
 		if sky_overlay != null and sky_overlay.visible:
 			_refresh_sky_overlay()
+		if mind_screen != null and mind_screen.root.visible:
+			mind_screen.refresh()
 	if hover_bar != null:
 		_update_hover_bar()
 
@@ -270,6 +276,9 @@ func handle_escape() -> bool:
 	if sky_overlay.visible:
 		_close_sky()
 		return true
+	if mind_screen.root.visible:
+		_close_minds()
+		return true
 	if advisor_overlay.visible:
 		_close_advisor()
 		return true
@@ -376,7 +385,7 @@ func _build_title_screen() -> void:
 	title_help.custom_minimum_size.y = 42
 	title_help.pressed.connect(func(): _open_help(true))
 	content.add_child(title_help)
-	# These two share a row. A row each would push the note below into the footer at 1280x720.
+	# These share a row. A row each would push the note below into the footer at 1280x720.
 	var title_extras := HBoxContainer.new()
 	title_extras.add_theme_constant_override("separation", 10)
 	content.add_child(title_extras)
@@ -391,6 +400,12 @@ func _build_title_screen() -> void:
 	title_sky.tooltip_text = "Choose whether the colony lives under this computer's clock and weather."
 	title_sky.pressed.connect(func(): _open_sky(true))
 	title_extras.add_child(title_sky)
+	var title_minds := HFUI.button("AI COLONISTS")
+	title_minds.custom_minimum_size.y = 36
+	title_minds.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_minds.tooltip_text = "Let a small AI model on this computer think for your colonists."
+	title_minds.pressed.connect(func(): _open_minds(true))
+	title_extras.add_child(title_minds)
 	content.add_child(HFUI.spacer(8))
 	var note := HFUI.label("Build. Forage. Keep the fire alive.\nThe colony remembers what you do.", 12, HFUI.MUTED)
 	content.add_child(note)
@@ -1202,6 +1217,14 @@ func _build_colonist_detail() -> void:
 	age.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	identity_text.add_child(age)
 	inspector_refs["identity_status"] = status
+	if _minds_wanted():
+		var mind_section := _inspector_section("On their mind")
+		for key in ["mind_thought", "mind_character", "mind_memories", "mind_note"]:
+			var line := HFUI.label("", 11, HFUI.PARCHMENT if key == "mind_thought" else HFUI.SUBTLE if key == "mind_note" else HFUI.MUTED)
+			line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			mind_section.add_child(line)
+			inspector_refs[key] = line
+		_refresh_mind(c)
 	_build_class_section(c)
 	# Mood
 	var mood_section := _inspector_section("Mood")
@@ -1388,6 +1411,19 @@ func _ask_class_change(colonist_id: int, class_id: String) -> void:
 		if sim.magic.set_class(colonist_id, class_id):
 			_rebuild_inspector()
 	)
+
+func _minds_wanted() -> bool:
+	return sim != null and sim.mind_source == LocalMind and LocalMind.enabled
+
+func _refresh_mind(c: Dictionary) -> void:
+	var thought := str(sim.minds.mind_of(c)["thought"])
+	inspector_refs["mind_thought"].text = "Nothing yet. They think while they work." if thought.is_empty() else "“%s”" % thought
+	inspector_refs["mind_character"].text = sim.minds.character(c)
+	var memories := sim.minds.memories(c, 3)
+	inspector_refs["mind_memories"].text = "Lately: %s." % "; ".join(memories)
+	inspector_refs["mind_memories"].visible = not memories.is_empty()
+	inspector_refs["mind_note"].text = "The model is not answering, so they follow the colony's rules for now. See MENU, AI COLONISTS."
+	inspector_refs["mind_note"].visible = not sim.minds.awake()
 
 func _inspector_section(title: String) -> VBoxContainer:
 	var panel := HFUI.panel(Color("#1b2820"), Color("#3d5040"), 8.0, 1)
@@ -1618,8 +1654,13 @@ func _refresh_inspector() -> void:
 			if c.is_empty():
 				close_inspector()
 				return
+			if _minds_wanted() != inspector_refs.has("mind_thought"):
+				_rebuild_inspector()
+				return
 			if inspector_refs.has("identity_status"):
 				inspector_refs["identity_status"].text = sim.colonist_status_text(c)
+			if inspector_refs.has("mind_thought"):
+				_refresh_mind(c)
 			if inspector_refs.has("mood_value"):
 				var mood_color := HFUI.mood_color(float(c["mood"]))
 				inspector_refs["mood_value"].text = "%d" % int(c["mood"])
@@ -1754,6 +1795,8 @@ func _build_overlays() -> void:
 	_build_pause_overlay()
 	_build_cloud_overlay()
 	_build_sky_overlay()
+	mind_screen = HFMindScreen.new(_make_overlay(720, 0, 0.8), _close_minds)
+	mind_screen.build_offer(game_ui, _open_minds)
 	_build_advisor_overlay()
 	_build_confirm_overlay()
 	_build_game_over_overlay()
@@ -1806,7 +1849,10 @@ func _rebuild_work_matrix() -> void:
 	close.custom_minimum_size = Vector2(64, 25)
 	close.pressed.connect(_close_work)
 	header.add_child(close)
-	var subtitle := HFUI.label("Colonists choose work autonomously. Higher priorities are picked first; 0 means never. Emergencies always rise to the top.", 11, HFUI.MUTED)
+	var how := "Colonists choose work autonomously. Higher priorities are picked first; 0 means never. Emergencies always rise to the top."
+	if sim.minds.awake():
+		how = "Colonists plan their own work and tell you why. 4 is an order: it comes before their own plans. 0 means never. Emergencies always rise to the top."
+	var subtitle := HFUI.label(how, 11, HFUI.MUTED)
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	work_body.add_child(subtitle)
 	var legend := HBoxContainer.new()
@@ -1922,6 +1968,7 @@ func _build_help_overlay() -> void:
 		["Emergencies come first", "Fire, injury, hunger, and predators interrupt ordinary work. Give firefighters and doctors high priorities."],
 		["Inspect everyone", "Click a settler or use People to see needs, mood reasons, skills, health, and relationships."],
 		["Cast spells", "Mages, healers, and druids cast by themselves in need, or on your order from Spells. Mana returns with time, faster in sleep and near standing stones."],
+		["Minds of their own", "AI COLONISTS in the menu lets a small AI model on this computer pick each settler's next move and say why. Jobs you mark, build, or set to 4 still come first."],
 	])
 	_add_help_card(columns, "A LIVING WORLD", [
 		["Time and weather", "The sky keeps your computer's time and season, and can match your real weather too. REAL SKY in the menu changes that, or brings back eight-day seasons. Temperature, rain, snow, storms, and heat affect crops, travel, mood, and fire."],
@@ -2003,10 +2050,20 @@ func _build_pause_overlay() -> void:
 	cloud.custom_minimum_size.y = 36
 	cloud.pressed.connect(func(): _open_cloud(false))
 	body.add_child(cloud)
-	var sky := HFUI.button("REAL SKY", 420)
+	# These share a row: one more row would not leave a margin at 1280x720.
+	var extras := HBoxContainer.new()
+	extras.add_theme_constant_override("separation", 8)
+	body.add_child(extras)
+	var sky := HFUI.button("REAL SKY")
 	sky.custom_minimum_size.y = 36
+	sky.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sky.pressed.connect(func(): _open_sky(false))
-	body.add_child(sky)
+	extras.add_child(sky)
+	var minds := HFUI.button("AI COLONISTS")
+	minds.custom_minimum_size.y = 36
+	minds.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	minds.pressed.connect(func(): _open_minds(false))
+	extras.add_child(minds)
 	var title_button := HFUI.button("RETURN TO TITLE", 420)
 	title_button.custom_minimum_size.y = 36
 	title_button.pressed.connect(_confirm_return_title)
@@ -2635,6 +2692,24 @@ func _build_sky_offer() -> void:
 func _sky_offer_wanted() -> bool:
 	return sim != null and sim.sky_source == RealWorld and RealWorld.mode == RealWorld.MODE_CLOCK and not RealWorld.asked
 
+func _open_minds(from_title: bool = false) -> void:
+	_minds_return_to_pause = pause_overlay.visible and not from_title
+	pause_overlay.visible = false
+	help_overlay.visible = false
+	mind_screen.open()
+
+func _close_minds() -> void:
+	mind_screen.root.visible = false
+	if _minds_return_to_pause and game_ui.visible:
+		pause_overlay.visible = true
+		pause_overlay.move_to_front()
+	_minds_return_to_pause = false
+
+func _on_local_mind_changed() -> void:
+	if mind_screen != null and mind_screen.root.visible:
+		mind_screen.refresh()
+	_refresh_game()
+
 ## What the clock in the top bar means while the sky follows the real world.
 func _sky_tooltip() -> String:
 	if sim == null or not sim.sky_real:
@@ -2931,9 +3006,12 @@ func _close_all_overlays() -> void:
 	for overlay in [work_overlay, help_overlay, pause_overlay, confirm_overlay, game_over_overlay, cloud_overlay, advisor_overlay, sky_overlay]:
 		if overlay != null:
 			overlay.visible = false
+	if mind_screen != null:
+		mind_screen.root.visible = false
 	_help_return_to_pause = false
 	_cloud_return_to_pause = false
 	_sky_return_to_pause = false
+	_minds_return_to_pause = false
 	confirm_callback = Callable()
 
 # -----------------------------------------------------------------------------
@@ -3055,6 +3133,7 @@ func _refresh_game() -> void:
 		date_label.text = "%s · DAY %d · YEAR %d" % [HFDefs.SEASONS[sim.season_index].to_upper(), sim.day, sim.year]
 	time_box.tooltip_text = _sky_tooltip()
 	sky_offer.visible = _sky_offer_wanted() and not inspector_panel.visible
+	mind_screen.offer.visible = mind_screen.offer_wanted(sim) and not sky_offer.visible and not inspector_panel.visible
 	clock_label.text = "%s · %s" % [sim.time_string(), sim.day_phase()]
 	weather_label.text = "%s · %s" % [sim.temperature_text(), sim.weather_name()]
 	weather_label.add_theme_color_override("font_color", Color("#9ec2d0") if sim.temperature < 4.0 else HFUI.MUTED)
