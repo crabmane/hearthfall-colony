@@ -1,5 +1,6 @@
 .godot/
 dist/
+builds/
 node_modules/
 .manus-logs/
 # --- injected at scaffold time (see gitignore.project in the template) ---
