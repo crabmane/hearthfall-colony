@@ -405,7 +405,7 @@ func _check_question() -> void:
 	var fake := FakeMind.new()
 	var sim := _morning(fake)
 	var c: Dictionary = sim.colonists[0]
-	sim.minds.remember(c, "helped build a cabin")
+	sim.minds.remember(c, "helped build the cabin")
 	c["needs"]["warmth"] = 60.0
 	c["needs"]["hygiene"] = 40.0
 	c["needs"]["hunger"] = 50.0
@@ -414,7 +414,7 @@ func _check_question() -> void:
 	var moves := sim.minds.moves_for(c)
 	var prompt := sim.minds.prompt_for(c, moves)
 	for part: String in [str(c["name"]), HFDefs.TRAITS[c["traits"][0]]["name"], str(sim.minds.mind_of(c)["wish"]),
-			"Fed 50", "You are hurt.", "helped build a cabin", sim.weather_name().to_lower(), "morning"]:
+			"Fed 50", "You are hurt.", "helped build the cabin", sim.weather_name().to_lower(), "morning"]:
 		_check(prompt.contains(part), "the question mentions \"%s\"" % part)
 	for move in moves:
 		_check(prompt.contains("- %s" % str(move["label"])), "the question lists %s" % str(move["label"]))
@@ -589,6 +589,10 @@ func _check_memories() -> void:
 		var before := str(sim.minds.mind_of(c)["memories"][-1]["text"])
 		sim.minds.finished(c, job)
 		_check(str(sim.minds.mind_of(c)["memories"][-1]["text"]) != before, "%s is remembered" % str(job["type"]))
+	# The one building whose name is a plural.
+	sim.buildings[0]["key"] = "standing_stones"
+	sim.minds.finished(c, {"type": "build", "building_id": int(sim.buildings[0]["id"])})
+	_same(str(sim.minds.mind_of(c)["memories"][-1]["text"]), "helped build the standing stones", "every building's name fits the sentence")
 	_finished += 1
 
 

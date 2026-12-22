@@ -189,7 +189,7 @@ func finished(c: Dictionary, job: Dictionary) -> void:
 			remember(c, "gathered %s" % _gathered(job).to_lower())
 		"build":
 			var building := _sim.get_building(int(job.get("building_id", -1)))
-			remember(c, "helped build a %s" % str(HFDefs.BUILDINGS.get(str(building.get("key", "")), {}).get("name", "building")).to_lower())
+			remember(c, "helped build the %s" % str(HFDefs.BUILDINGS.get(str(building.get("key", "")), {}).get("name", "building")).to_lower())
 		"farm_sow":
 			remember(c, "sowed a field")
 		"farm_harvest":
