@@ -90,8 +90,22 @@ const MOOD_MEMORIES := {
 	"Attacked by an animal": "was attacked by an animal",
 	"A song by the fire": "heard a song by the fire",
 	"A sharp argument": "had a sharp argument",
+	"Touched by solace": "was comforted by a healer's magic",
 	"Good conversation": "",
 	"A tense exchange": "",
+}
+
+## How a spell they cast reads as a memory.
+const SPELL_MEMORIES := {
+	"firebolt": "hurled fire at an animal",
+	"quench": "smothered a fire with magic",
+	"hearthglow": "warmed the others with magic",
+	"mend": "healed a wound with magic",
+	"purify": "cured a sickness with magic",
+	"solace": "comforted someone with magic",
+	"verdant_touch": "hurried the crops along with magic",
+	"calm_beast": "calmed a wild animal with magic",
+	"wildgrowth": "made the wild grow back with magic",
 }
 
 var _sim: ColonySim
@@ -189,6 +203,9 @@ func finished(c: Dictionary, job: Dictionary) -> void:
 			remember(c, "went hunting")
 		"defend":
 			remember(c, "drove off a predator")
+
+func cast(c: Dictionary, spell_id: String) -> void:
+	remember(c, str(SPELL_MEMORIES.get(spell_id, "cast a spell")))
 
 func talked(c: Dictionary, other: Dictionary, change: int) -> void:
 	var how := "chatted with %s"
@@ -360,11 +377,12 @@ func _work_move(c: Dictionary, job: Dictionary, key: String) -> Dictionary:
 			label = "craft tools"
 			hint = "%d in the stores" % _sim.resource_qty("tools")
 		"haul":
-			label = "haul supplies"
+			label = "carry supplies inside"
 			hint = "%d piles lying outside" % _sim.piles.size()
 		"study":
 			label = "study the old ledgers"
-	if int(c["priorities"].get(str(job["category"]), 0)) >= HIGH:
+	var category := str(job["category"])
+	if int(c["priorities"].get(category, 0)) >= HIGH or HFClasses.class_def(c).get("jobs", {}).has(category):
 		hint = "%s%syour usual work" % [hint, "" if hint.is_empty() else ", "]
 	return {"kind": "work", "key": key, "label": label, "hint": hint}
 
@@ -412,7 +430,9 @@ func _bond(c: Dictionary, other: Dictionary) -> String:
 func prompt_for(c: Dictionary, moves: Array[Dictionary]) -> String:
 	var mind := mind_of(c)
 	var needs: Dictionary = c["needs"]
-	var lines: Array[String] = ["You are %s, %d years old." % [str(c["name"]), int(c.get("age", 30))]]
+	var calling := HFClasses.class_title(c).to_lower()
+	var lines: Array[String] = ["You are %s, %d years old, %s %s." % [
+		str(c["name"]), int(c.get("age", 30)), "an" if calling[0] in "aeiou" else "a", calling]]
 	var nature: Array[String] = []
 	for trait_id in c.get("traits", []):
 		var info: Dictionary = HFDefs.TRAITS.get(str(trait_id), {})

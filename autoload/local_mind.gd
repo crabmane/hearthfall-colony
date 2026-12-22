@@ -47,7 +47,8 @@ const FAILURES_ARE_TROUBLE := 3
 ## Checking a finished download takes a while without a word from the app.
 const DOWNLOAD_PATIENCE_MSEC := 180000
 
-const TEMPERATURE := 0.8
+## Low, or a small model's reasons wander off from the move it picked.
+const TEMPERATURE := 0.4
 const CONTEXT_TOKENS := 2048
 const ANSWER_TOKENS := 120
 const REASON_LENGTH := 160

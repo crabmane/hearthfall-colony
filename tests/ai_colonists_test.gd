@@ -69,7 +69,7 @@ func _run() -> void:
 	var parts: Array[Callable] = [
 		_check_no_model_no_change, _check_characters, _check_own_plan, _check_work_plan_lasts,
 		_check_orders_first, _check_needs_first, _check_switched_off_work, _check_bad_answers,
-		_check_stale_plans, _check_one_break_at_a_time, _check_question, _check_when_it_asks,
+		_check_stale_plans, _check_one_break_at_a_time, _check_question, _check_classes, _check_when_it_asks,
 		_check_talk_with_someone_free, _check_talk_with_someone_busy, _check_talk_that_fails,
 		_check_memories, _check_plan_to_memory_and_log, _check_save_and_load, _check_clean_line, _check_dreamers_survive,
 	]
@@ -423,6 +423,38 @@ func _check_question() -> void:
 	# The model reads 2,048 tokens at most, and a token is about four letters.
 	_check(prompt.length() < 3200, "the question stays short (%d letters)" % prompt.length())
 	_finished += 1
+
+
+func _check_classes() -> void:
+	var fake := FakeMind.new()
+	var sim := _morning(fake)
+	var c: Dictionary = sim.colonists[0]
+	for class_id: String in HFClasses.CLASS_ORDER:
+		c["class"] = class_id
+		var who := "%s %s" % ["an" if class_id == "artisan" else "a", class_id]
+		_check(sim.minds.prompt_for(c, sim.minds.moves_for(c)).contains(who), "the question says they are %s" % who)
+	c["priorities"]["gather"] = 1
+	c["class"] = "ranger"
+	_check(_hint_for_wood(sim, c).contains("your usual work"), "gathering is a ranger's usual work")
+	c["class"] = "healer"
+	_check(not _hint_for_wood(sim, c).contains("your usual work"), "gathering is not a healer's usual work")
+
+	var patient: Dictionary = sim.colonists[1]
+	patient["health"] = 40.0
+	c["mana"] = 50.0
+	sim.magic._land(c, "mend", {"kind": "colonist", "id": int(patient["id"])})
+	_check(float(patient["health"]) > 40.0, "the spell worked")
+	_same(sim.minds.memories(c, 1), ["Healed a wound with magic"] as Array[String], "a spell they cast is remembered")
+	for spell_id: String in HFClasses.SPELLS:
+		_check(ColonyMinds.SPELL_MEMORIES.has(spell_id), "%s reads well as a memory" % spell_id)
+	_finished += 1
+
+
+func _hint_for_wood(sim: ColonySim, c: Dictionary) -> String:
+	for move in sim.minds.moves_for(c):
+		if str(move["label"]) == "gather wood":
+			return str(move["hint"])
+	return "gathering wood was not on offer"
 
 
 func _check_when_it_asks() -> void:
